@@ -1,0 +1,69 @@
+{
+  "schema": "dsh-independent-campaign/2",
+  "objective": "Use 4a1b30f7c5ad76e166a9588c2fd1d7a1.jpg as the only character input. One fresh DSH session generates base_open, splits the selected front with native SeeThrough, assembles its semantic PSD, builds native Cubism cardinals and corners from that PSD, completes the facial, body, hair, limb and idle controls, exports and plays the official SDK model. Independently review after the first exit of each round. Repeat from the original input in a fresh round until one session passes.",
+  "producer_prompt": "config/dsh_native_front_prompt.txt",
+  "status": "route_updated_no_new_round_started",
+  "user_update": "更新一下目标，需要中途可以分析但不介入，反复重跑直到成功让dsh可以独立完成",
+  "monitoring": "Read-only log and artifact analysis allowed during a run; retain findings outside the producer workspace and do not transmit them to the producer.",
+  "intervention": "No mid-run hints, messages, approvals, file/config/tool changes, resumes or operator repairs. Predeclared generic host APIs may execute producer-authored requests autonomously.",
+  "restart": "After the first producer exit, audit, preserve evidence, stop associated processes, implement file-based repairs and start from the original image in a new workspace and empty DshHome. Never reuse previous character outputs or binding recipes.",
+  "completion": "A passing independent review of real editable and runtime artifacts, complete required scope, visible controls and actual official SDK playback. Exit code zero, file existence and parameter declarations do not constitute success. Final artistic acceptance remains with the user.",
+  "frozen_bundle_sha256": "a0f5ce6da7de85d1127feb7f6b99f5539232a81388dce910d076d2f720d4168a",
+  "latest_completed_round": "dsh_fullflow_4a1b30f7_20261120_r03",
+  "latest_result": "failed after 23 Qwen images: DSH stopped on its own duration estimate; no completed native split or rig; all47 sealed inputs unchanged; automatic cleanup remaining[]",
+  "tasks": [
+    {
+      "id": "runtime_and_geometry_interfaces",
+      "status": "in_progress"
+    },
+    {
+      "id": "seal_scope_and_verify_generic_interfaces",
+      "status": "pending"
+    },
+    {
+      "id": "fresh_unattended_production",
+      "status": "pending"
+    },
+    {
+      "id": "independent_post_exit_review_and_repeat_if_needed",
+      "status": "pending"
+    }
+  ],
+  "frozen_docs": [
+    {
+      "file": "AGENTS.md",
+      "sha256": "72f5196ff900a21bf2f22c52212ba6b17dab52f05d85eea221109a03ed015436",
+      "bytes": 8553
+    },
+    {
+      "file": "TOOL.md",
+      "sha256": "ed02229169e2600f48aa372af0b1f842b1a7fbc9f714770593fa1a1e55d2de37",
+      "bytes": 39922
+    },
+    {
+      "file": "LAYER.md",
+      "sha256": "40fba1aea1be088dbf5cec72ba0e4ec685d2d253290b599e8d87ed23b73069f2",
+      "bytes": 18743
+    },
+    {
+      "file": "RIGGING.md",
+      "sha256": "db7bd7cbf3df47161b07b1d75099abc80c40c0344a1f0487206aef5bec8e7b29",
+      "bytes": 33536
+    }
+  ],
+  "repair_evidence": {
+    "native_branch": "workspace/rig_api_preflight_20261120/rigging/config",
+    "official_probe": "workspace/rig_api_preflight_20261120/captures/sdk_probe_003/probe_receipt.json",
+    "scope_guard": ".local/dsh_fullflow_runs/native_front_route_check_20261120T191457976/route_validation.json",
+    "previous_multiview_scope_guard": "workspace/dsh_interface_preflight_20261120_02/workspace/adapter_fixture/raw/config/plan.json"
+  },
+  "current_round": null,
+  "previous_prelaunch_failure": "dsh_fullflow_4a1b30f7_20261120_r02",
+  "prohibited_goal_statuses": [
+    "blocked"
+  ],
+  "allowance": "Unlimited per explicit user instruction; no self-imposed token, cost or time cap",
+  "supervision": "Continuously sample live processes, GPU, queues, log changes and artifacts every15-60seconds; do not extrapolate early ETA into inability to finish",
+  "visible_dsh_required": true,
+  "frozen_snapshot_scope": "For the next fresh workspace. Each prior round has its own sealed setup and plan."
+}

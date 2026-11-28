@@ -1,0 +1,10 @@
+{
+    "file":  "FROZEN_TECH_PATH.md",
+    "sha256":  "5fc8cf82373d0212f68ac3ed7b2edf2efd4470052eea43c41f579b735e7738b7",
+    "bytes":  6094,
+    "locked_at":  "2026-11-11 02:08:16 +09:00",
+    "owner":  "user",
+    "agent_permission":  "read-only",
+    "note":  "User edits change this hash. Agent must never modify the doc or this lock file; on mismatch, stop and report to the user.",
+    "agent_sync_note":  "用户 2026-11-09 授权代理执行同步：文档已被用户修改（新增 §0 与 §2 预制通用部件例外），锁内哈希按实际文档刷新；原始锁已备份到 .local/backups/FROZEN_TECH_PATH.lock.json.bak-20261109T230342"
+}

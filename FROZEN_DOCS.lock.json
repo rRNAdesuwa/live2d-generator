@@ -1,0 +1,28 @@
+{
+    "schema":  "live2d-frozen-docs/1",
+    "locked_at":  "2026-11-29 07:18:54 +09:00",
+    "owner":  "user",
+    "agent_permission":  "read-only",
+    "files":  [
+                  {
+                      "file":  "AGENTS.md",
+                      "sha256":  "afa36963b4493985e9e9f9bae2c5d5c05c4ded20fba01cad1a4535cbdc3e6b0a",
+                      "bytes":  14557
+                  },
+                  {
+                      "file":  "TOOL.md",
+                      "sha256":  "01243cad2b92bb55c9d1970689da7e0b65c733d824a7de3e363b6cfc2cc5d88b",
+                      "bytes":  45989
+                  },
+                  {
+                      "file":  "LAYER.md",
+                      "sha256":  "270a9d7dad88840bd58c344f0afe078dec27402d44114724c03cc94cd3af24d7",
+                      "bytes":  24480
+                  },
+                  {
+                      "file":  "RIGGING.md",
+                      "sha256":  "4d4af1d05cecbb5b64c6e3fd17aef6745bbfb7e2ad5cd7b742dea652a7a54fec",
+                      "bytes":  58873
+                  }
+              ]
+}

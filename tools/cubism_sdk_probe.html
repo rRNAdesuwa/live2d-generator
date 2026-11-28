@@ -1,0 +1,387 @@
+<!doctype html><meta charset="utf-8"><title>Cubism SDK controls and playback</title>
+<style>body{display:flex;background:#ddd;font:14px sans-serif}canvas{width:min(72vw,850px);height:auto;background:repeating-conic-gradient(#eee 0 25%,#ccc 0 50%) 0/24px 24px}aside{max-height:95vh;overflow:auto;width:300px}label{display:block}input{width:260px}</style>
+<canvas id="view" width="1024" height="1024"></canvas><aside id="controls">Loading official runtime…</aside>
+<script src="/core.js"></script><script src="/framework.js"></script><script>
+window.result={status:'loading'};
+async function postFrame(path,body){
+ for(let attempt=0;attempt<3;attempt++){
+  let response;
+  try{response=await fetch(path,{method:'POST',body});}
+  catch(error){if(attempt===2)throw error;}
+  if(response?.ok){await response.text();return;}
+  if(response&&response.status<500)throw Error(path+' '+response.status);
+  if(attempt===2)throw Error('Failed to save '+path);
+  await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
+ }
+}
+async function main(){
+ const metadata=await(await fetch('/model.json')).json(),spec=await(await fetch('/spec.json')).json();
+ const fetchBuffer=async name=>{const r=await fetch('/sdk/'+name);if(!r.ok)throw Error(name+' '+r.status);return r.arrayBuffer();};
+ const FW=req('live2dcubismframework').CubismFramework;FW.startUp();FW.initialize(256*1024*1024);
+ const canvas=document.querySelector('#view');
+ if(spec.capture_idle||spec.control_tests)canvas.width=canvas.height=640;
+ const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true});if(!gl)throw Error('WebGL2 unavailable');
+ const moc=req('model/cubismmoc').CubismMoc.create(await fetchBuffer(metadata.FileReferences.Moc)),model=moc.createModel();
+ const renderer=new(req('rendering/cubismrenderer_webgl').CubismRenderer_WebGL)();renderer.initialize(model);renderer.setRenderTargetSize(canvas.width,canvas.height);renderer.startUp(gl);renderer.setIsPremultipliedAlpha(true);
+ const shader=req('rendering/cubismshader_webgl').CubismShaderManager_WebGL.getInstance().getShader(gl);shader.setShaderPath('/shaders/');shader.generateShaders();
+ for(let i=0;!shader._isShaderLoaded&&i<200;i++)await new Promise(r=>setTimeout(r,50));if(!shader._isShaderLoaded)throw Error('Shaders unavailable');
+ const textures=[];
+ for(const [i,name] of metadata.FileReferences.Textures.entries()){
+  const image=await createImageBitmap(new Blob([await fetchBuffer(name)]),{premultiplyAlpha:'premultiply'});
+  if(Math.max(image.width,image.height)>gl.getParameter(gl.MAX_TEXTURE_SIZE))throw Error('Native texture exceeds device capability');
+  textures.push({file:name,width:image.width,height:image.height,scale:1});
+  const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);renderer.bindTexture(i,tex);image.close();
+ }
+ const core=model.getModel(),p=core.parameters,d=core.drawables,ids=Array.from(p.ids),names=Array.from(d.ids),unit=core.canvasinfo.PixelsPerUnit;
+ const dims=core.canvasinfo,cw=dims.CanvasWidth,ch=dims.CanvasHeight,ox=dims.CanvasOriginX??cw/2,oy=dims.CanvasOriginY??ch/2;
+ const matrix=new(req('math/cubismmatrix44').CubismMatrix44)(),ma=matrix.getArray(),scale=1.88*unit/Math.max(cw,ch);
+ ma[0]=ma[5]=scale;ma[12]=(ox-cw/2)*scale/unit;ma[13]=(ch/2-oy)*scale/unit;renderer.setMvpMatrix(matrix);
+ function camera(view){
+  const [cx,cy,height]=view,zoom=2*unit/height;
+  ma[0]=ma[5]=zoom;ma[12]=-zoom*(cx-ox)/unit;ma[13]=-zoom*(oy-cy)/unit;renderer.setMvpMatrix(matrix);
+ }
+ const defaultView=spec.camera_canvas||[cw/2,ch/2,2*Math.max(cw,ch)/1.88];
+ if(spec.camera_canvas)camera(defaultView);
+ const actualParameters=()=>Object.fromEntries(ids.map((id,k)=>[id,p.values[k]]));
+ function apply(values={}){p.values.set(p.defaultValues);for(const [id,v]of Object.entries(values)){const i=ids.indexOf(id);if(i<0)throw Error('Unknown pose parameter '+id);if(!Number.isFinite(v)||v<p.minimumValues[i]-.001||v>p.maximumValues[i]+.001)throw Error('Pose parameter outside range '+id);p.values[i]=v;}model.update();}
+ function draw(){gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,canvas.width,canvas.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);renderer.setRenderState(null,[0,0,canvas.width,canvas.height]);renderer.drawModel();gl.finish();const err=gl.getError();if(err)throw Error('WebGL '+err);}
+ async function snap(name){draw();await postFrame('/capture/'+name+'.png',canvas.toDataURL('image/png').split(',')[1]);}
+ apply();const initial=Array.from(d.vertexPositions,v=>Array.from(v)),initialOpacity=Array.from(d.opacities);
+ const area=(v,a,b,c)=>(v[2*b]-v[2*a])*(v[2*c+1]-v[2*a+1])-(v[2*b+1]-v[2*a+1])*(v[2*c]-v[2*a]);
+ let nonfinite=0,flipped=0;
+ function inspect(){let geometry=0,opacity=0,bad=0,folds=0;const changed=[];
+  for(let i=0;i<d.count;i++){const v=d.vertexPositions[i],b=initial[i];let movement=0;
+   for(let k=0;k<v.length;k+=2){const delta=Math.hypot(v[k]-b[k],v[k+1]-b[k+1])*unit;if(!Number.isFinite(delta))bad++;else movement=Math.max(movement,delta);}
+   const od=Math.abs(d.opacities[i]-initialOpacity[i]);geometry=Math.max(geometry,movement);opacity=Math.max(opacity,od);
+   if(movement>.01||od>.001)changed.push({id:names[i],max_canvas_px:movement,opacity_delta:od});
+   if(d.opacities[i]>.001)for(let k=0;k<d.indices[i].length;k+=3){const t=d.indices[i],a=area(b,t[k],t[k+1],t[k+2]),z=area(v,t[k],t[k+1],t[k+2]);if(a*z<0&&Math.abs(a*unit*unit)>.1&&Math.abs(z*unit*unit)>.1)folds++;}
+  }nonfinite+=bad;flipped+=folds;return {geometry,opacity,changed_drawables:changed,nonfinite:bad,flipped_triangles:folds};}
+ await snap('neutral');const poses={};let poseIndex=0;
+ const geometryIds=(spec.geometry_meshes||[]).map(id=>{const i=names.indexOf(id);if(i<0)throw Error('Unknown drawable '+id);return [id,i];});
+ function poseVisibility(samples){
+  const results={},byMesh=new Map();
+  function readPixels(x,y){const rgb=new Uint8Array(36);gl.readPixels(x-1,y-1,3,3,gl.RGBA,gl.UNSIGNED_BYTE,rgb);return rgb;}
+  for(const s of samples){
+   const index=names.indexOf(s.mesh);if(index<0)throw Error('Unknown visibility drawable '+s.mesh);
+   const xy=d.vertexPositions[index];let x=0,y=0;
+   for(let k=0;k<3;k++){
+    const v=s.vertices[k]*2;if(v+1>=xy.length)throw Error('Visibility vertex outside '+s.mesh);
+    x+=xy[v]*s.weights[k];y+=xy[v+1]*s.weights[k];
+   }
+   const px=Math.floor((ma[0]*x+ma[12]+1)*canvas.width/2),py=Math.floor((ma[5]*y+ma[13]+1)*canvas.height/2);
+   if(px<1||py<1||px+1>=canvas.width||py+1>=canvas.height){results[s.label]={on_screen:false};continue;}
+   const normal=readPixels(px,py);
+   results[s.label]={on_screen:true,screen_xy:[px,canvas.height-1-py],rgba:Array.from(normal.slice(16,20)),overlays:{}};
+   for(const mesh of new Set([s.mesh,...(s.overlays||[])])){
+    if(!byMesh.has(mesh))byMesh.set(mesh,[]);
+    byMesh.get(mesh).push({s,px,py,normal});
+   }
+  }
+  for(const [mesh,probes]of byMesh){
+   const i=names.indexOf(mesh);if(i<0)throw Error('Unknown material overlay '+mesh);
+   const opacity=d.opacities[i];
+   try{
+    d.opacities[i]=0;draw();
+    for(const {s,px,py,normal}of probes){
+     const hidden=readPixels(px,py);let changed=0,max=0,center=0;
+     for(let k=0;k<36;k+=4){
+      const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(normal[k+c]-hidden[k+c])));
+      max=Math.max(max,delta);if(delta>=3)changed++;if(k===16)center=delta;
+     }
+     const record={changed_pixels:changed,max_channel_delta:max,center_delta:center};
+     if(mesh===s.mesh)Object.assign(results[s.label],record);
+     else results[s.label].overlays[mesh]=record;
+    }
+   }finally{d.opacities[i]=opacity;}
+  }
+  if(byMesh.size)draw();
+  return results;
+ }
+ function eyeAttachment(sides,viewHeight){
+  // The complete scene supplies the actually visible iris. Rendering only the
+  // ipsilateral sclera supplies its aperture, including the pixels under that iris.
+  draw();const full=pixels(),previous=d.opacities.slice(),width=canvas.width,height=canvas.height;
+  function indices(list){return list.map(id=>{const i=names.indexOf(id);if(i<0)throw Error('Missing registered eye material '+id);return i;});}
+  function only(list){
+   try{d.opacities.fill(0);for(const i of list)d.opacities[i]=previous[i];draw();return pixels();}
+   finally{d.opacities.set(previous);}
+  }
+  const mapped=Object.fromEntries(Object.entries(sides).map(([side,part])=>[side,{iris:indices(part.iris),white:indices(part.white)}]));
+  const shared=mapped.L&&mapped.R&&['white','iris'].some(k=>mapped.L[k].some(i=>mapped.R[k].includes(i)));
+  let split=0;
+  if(shared){
+   const whites=only([...new Set([...mapped.L.white,...mapped.R.white])]),columns=new Uint32Array(width);
+   for(let i=3;i<whites.length;i+=4)if(whites[i]>=24)columns[(i>>2)%width]++;
+   const lo=columns.findIndex(c=>c>0),hi=columns.findLastIndex(c=>c>0),mid=(lo+hi)/2;
+   let best=Infinity;split=mid;
+   for(let x=Math.floor(lo+.3*(hi-lo));x<hi-.3*(hi-lo);x++){
+    const score=columns[x]+Math.abs(x-mid)*.001;if(score<best){best=score;split=x;}
+   }
+  }
+  const out={};
+  try{
+   for(const [side,parts] of Object.entries(mapped)){
+    const hidden=without(parts.iris),white=only(parts.white);
+    let raw=0,outside=0,sclera=0,ix=0,iy=0,wx=0,wy=0,lo=width,hi=0,top=height,bottom=0;
+    const radius=Math.max(1,Math.round(.65*height/viewHeight));
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+     if(shared&&(side==='R'?x>split:x<=split))continue;
+     const n=(y*width+x)*4;
+     if(white[n+3]>=24){sclera++;wx+=x;wy+=y;lo=Math.min(lo,x);hi=Math.max(hi,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+     let difference=0;
+     for(let c=0;c<4;c++)difference=Math.max(difference,Math.abs(full[n+c]-hidden[n+c]));
+     if(difference<6)continue;
+     raw++;ix+=x;iy+=y;
+     let inside=white[n+3]>=24;
+     if(!inside)for(let yy=Math.max(0,y-radius);yy<=Math.min(height-1,y+radius)&&!inside;yy++){
+      for(let xx=Math.max(0,x-radius);xx<=Math.min(width-1,x+radius);xx++){
+       if((xx-x)**2+(yy-y)**2<=radius*radius&&white[(yy*width+xx)*4+3]>=24){inside=true;break;}
+      }
+     }
+     if(!inside)outside++;
+    }
+    out[side]={iris_visible_px:raw,sclera_support_px:sclera,iris_outside_px:outside,
+     outside_fraction:raw?outside/raw:null,iris_to_sclera_area:sclera?raw/sclera:null,
+     iris_center:raw?[ix/raw,height-1-iy/raw]:null,sclera_center:sclera?[wx/sclera,height-1-wy/sclera]:null,
+     sclera_box:sclera?[lo,height-1-bottom,hi+1,height-top]:null,edge_allowance_render_px:radius};
+   }
+  }finally{d.opacities.set(previous);draw();}
+  return out;
+ }
+ async function capturePose(name,values,visibility){
+  const requested=spec.control_visibility?.[name];
+  if(requested)camera(requested.camera);
+  const frame='pose_'+String(poseIndex++).padStart(3,'0');await snap(frame);poses[name]={parameters:values,actual_parameters:actualParameters(),frame,...inspect()};
+  if(visibility && spec.visibility_samples?.length)poses[name].visibility=poseVisibility(spec.visibility_samples);
+  if(spec.eye_attachment?.poses.includes(name)){
+   const previous=requested?.camera||defaultView,view=spec.eye_attachment.camera||previous;
+   camera(view);
+   try{poses[name].eye_attachment=eyeAttachment(spec.eye_attachment.sides,view[2]);}
+   finally{camera(previous);}
+  }
+  if(requested){
+   draw();const original=pixels(),stats={};
+   for(const [label,meshes]of Object.entries(requested.groups)){
+    const indices=meshes.map(id=>{const i=names.indexOf(id);if(i<0)throw Error('Missing material '+id);return i;});
+    stats[label]=visibleMaterial(original,without(indices));
+   }
+   poses[name].material_visibility=stats;
+   poses[name].camera=requested.camera;camera(defaultView);
+  }
+  if(geometryIds.length){
+   const meshes=Object.fromEntries(geometryIds.map(([id,i])=>[id,Array.from(d.vertexPositions[i])]));
+   await postFrame('/geometry/'+frame+'.json',JSON.stringify(meshes));
+   poses[name].geometry_file='geometry_'+frame+'.json';
+  }
+ }
+ for(const [name,values]of Object.entries(spec.poses||{})){
+  apply(values);await capturePose(name,values,true);
+ }
+ const sliders={},definitions=ids.map((id,i)=>({id,min:p.minimumValues[i],default:p.defaultValues[i],max:p.maximumValues[i]}));
+ for(const [i,id]of ids.entries()){let geometry=0,opacity=0;const samples=[];
+  for(const [j,value]of [p.minimumValues[i],p.maximumValues[i]].entries()){apply({[id]:value});const state=inspect();geometry=Math.max(geometry,state.geometry);opacity=Math.max(opacity,state.opacity);const frame='slider_'+String(i).padStart(3,'0')+'_'+j;if(spec.capture_sliders!==false)await snap(frame);samples.push({value:p.values[i],actual_parameters:actualParameters(),frame,...state});}
+  sliders[id]={geometry,opacity,samples};
+ }
+ function pixels(){
+  const image=new Uint8Array(canvas.width*canvas.height*4);
+  gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,image);
+  return image;
+ }
+ function without(meshes){
+  const previous=meshes.map(i=>d.opacities[i]);
+  try{
+   for(const i of meshes)d.opacities[i]=0;
+   draw();return pixels();
+  }finally{meshes.forEach((i,k)=>{d.opacities[i]=previous[k];});}
+ }
+ function visibleMaterial(image,hidden){
+  const columns=new Float64Array(canvas.width),intensity=new Float64Array(canvas.width);
+  let count=0,weight=0,xSum=0,ySum=0,left=canvas.width,right=0,top=canvas.height,bottom=0;
+  for(let n=0;n<image.length;n+=4){
+   let delta=0;
+   for(let c=0;c<4;c++)delta=Math.max(delta,Math.abs(image[n+c]-hidden[n+c]));
+   if(delta<4)continue;
+   const x=n/4%canvas.width,y=canvas.height-1-Math.floor(n/4/canvas.width);
+   left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+   columns[x]+=delta*y;intensity[x]+=delta;count++;weight+=delta;xSum+=x*delta;ySum+=y*delta;
+  }
+  if(!count)return {pixels:0,bbox:null,centroid:null,arc_image_px:null};
+  function band(a,b){
+   let xSum=0,ySum=0,weight=0;
+   for(let x=left;x<=right;x++){
+    const f=(x-left)/Math.max(1,right-left);
+    if(f<a||f>b)continue;
+    xSum+=x*intensity[x];ySum+=columns[x];weight+=intensity[x];
+   }
+   return weight?[xSum/weight,ySum/weight]:null;
+  }
+  const l=band(.07,.26),c=band(.4,.6),r=band(.74,.93);
+  const arc=l&&c&&r&&r[0]>l[0]?c[1]-l[1]-(r[1]-l[1])*(c[0]-l[0])/(r[0]-l[0]):null;
+  return {pixels:count,bbox:[left,top,right+1,bottom+1],centroid:[xSum/weight,ySum/weight],arc_image_px:arc};
+ }
+ // A pixel counts only when the complete model changes AND removing these
+ // drawables from each pose removes part of that change. This rejects motion
+ // behind opaque artwork and unrelated drawables moving through the same ROI.
+ function contribution(before,after,hiddenBefore,hiddenAfter){
+  let count=0,visibleBefore=0,visibleAfter=0,maxDelta=0;
+  let left=canvas.width,top=canvas.height,right=0,bottom=0;
+  for(let n=0;n<after.length;n+=4){
+   let visible0=0,visible1=0,fullDelta=0,materialDelta=0;
+   for(let c=0;c<4;c++){
+    const i=n+c,a=before[i]-hiddenBefore[i],b=after[i]-hiddenAfter[i];
+    visible0=Math.max(visible0,Math.abs(a));visible1=Math.max(visible1,Math.abs(b));
+    fullDelta=Math.max(fullDelta,Math.abs(after[i]-before[i]));
+    materialDelta=Math.max(materialDelta,Math.abs(b-a));
+   }
+   if(visible0>=4)visibleBefore++;if(visible1>=4)visibleAfter++;
+   const delta=Math.min(fullDelta,materialDelta);
+   if(delta>=4){
+    count++;maxDelta=Math.max(maxDelta,delta);
+    const x=(n/4)%canvas.width,y=canvas.height-1-Math.floor(n/4/canvas.width);
+    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+   }
+  }
+  return {pixels:count,max_delta:maxDelta,visible_before:visibleBefore,visible_after:visibleAfter,
+          bbox:count?[left,top,right+1,bottom+1]:null};
+ }
+ function meshMetric(before,after,opacity0,opacity1){
+  const xs=[],ys=[],dx=[],dy=[],distance=[];
+  for(let i=0;i<before.length;i+=2){
+   xs.push(before[i]*unit);ys.push(-before[i+1]*unit);
+   dx.push((after[i]-before[i])*unit);dy.push((before[i+1]-after[i+1])*unit);
+   distance.push(Math.hypot(dx.at(-1),dy.at(-1)));
+  }
+  const quantile=(values,q)=>{const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.floor((sorted.length-1)*q)];};
+  const mean=values=>values.reduce((s,v)=>s+v,0)/values.length;
+  const selected=(values,filter)=>{const v=values.filter((_,i)=>filter(i));return v.length?mean(v):0;};
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys),w=x1-x0,h=y1-y0;
+  const xpos=i=>(xs[i]-x0)/(w||1),ypos=i=>(ys[i]-y0)/(h||1);
+  const left=selected(dy,i=>xpos(i)<.25),right=selected(dy,i=>xpos(i)>.75);
+  const middle=selected(dy,i=>xpos(i)>=.35&&xpos(i)<=.65);
+  const top=selected(dy,i=>ypos(i)<.25),bottom=selected(dy,i=>ypos(i)>.75);
+  const boundary=distance.filter((v,i)=>xpos(i)<.08||xpos(i)>.92||ypos(i)<.08||ypos(i)>.92);
+  const region=q=>{const subset=distance.filter((v,i)=>q(xpos(i),ypos(i)));return subset.length?quantile(subset,.9):0;};
+  // A local iris contraction and its inverse have the same unsigned motion.
+  // Center on moving material so an off-center pupil remains measurable.
+  const peak=Math.max(...distance),active=distance.map((v,i)=>v>Math.max(.025,.08*peak)?i:-1).filter(i=>i!==-1);
+  let radial=0,radii=0;
+  if(active.length){
+   const cx=mean(active.map(i=>xs[i])),cy=mean(active.map(i=>ys[i]));
+   for(const i of active){radial+=dx[i]*(xs[i]-cx)+dy[i]*(ys[i]-cy);radii+=Math.hypot(xs[i]-cx,ys[i]-cy);}
+  }
+  return {max:Math.max(...distance),mean_dx:mean(dx),mean_dy:mean(dy),tilt:right-left,
+          arch:middle-(left+right)/2,height_delta:bottom-top,p95:quantile(distance,.95),
+          radial_delta:radii?radial/radii:0,
+          edge_p90:region((x,y)=>(x<.28||x>.72)&&y>.4),
+          center_p90:region((x,y)=>x>.38&&x<.62&&y>.4),
+          boundary_p95:boundary.length?quantile(boundary,.95):0,
+          width:w,height:h,opacity_before:opacity0,opacity_after:opacity1};
+ }
+ async function auditControls(){
+  const results={};
+  for(const [j,test]of spec.control_tests.entries()){
+   const axis=ids.indexOf(test.parameter);
+   if(axis<0)continue;
+   camera(test.camera);
+   const groupIndices=Object.fromEntries(Object.entries(test.groups).map(([key,group])=>[key,group.map(mesh=>{
+    const i=names.indexOf(mesh);if(i<0)throw Error('Unknown control drawable '+mesh);return i;
+   })]));
+   const allowed=new Set(test.allowed),groupMeshes=[...new Set(Object.values(groupIndices).flat())];
+   apply(test.context);
+   const before=Array.from(d.vertexPositions,v=>v.slice()),opacities=d.opacities.slice();
+   const prefix='control_'+String(j).padStart(3,'0'),baselineParameters=actualParameters();
+   await snap(prefix+'_base');const original=pixels();
+   const originalHidden=Object.fromEntries(Object.entries(groupIndices).map(([g,meshes])=>[g,without(meshes)]));
+   const samples=[];
+   for(const [k,value]of test.values.entries()){
+    apply({...test.context,[test.parameter]:value});
+    const frame=prefix+'_'+k;await snap(frame);const rendered=pixels();
+    const groups=Object.fromEntries(Object.entries(groupIndices).map(([g,meshes])=>[
+     g,contribution(original,rendered,originalHidden[g],without(meshes))]));
+    const geometry=Object.fromEntries(groupMeshes.map(i=>[
+     names[i],meshMetric(before[i],d.vertexPositions[i],opacities[i],d.opacities[i])]));
+    const unexpected=[];
+    if(test.isolated)for(let i=0;i<names.length;i++){
+     if(allowed.has(names[i]))continue;
+     let peak=0;
+     for(let a=0;a<before[i].length;a+=2){
+      peak=Math.max(peak,unit*Math.hypot(d.vertexPositions[i][a]-before[i][a],d.vertexPositions[i][a+1]-before[i][a+1]));
+     }
+     const opacity=Math.abs(opacities[i]-d.opacities[i]);
+     if(peak>.10||opacity>.004)unexpected.push({id:names[i],max_px:peak,opacity});
+    }
+    samples.push({frame,value:p.values[axis],actual_parameters:actualParameters(),groups,geometry,unexpected});
+   }
+   results[test.parameter]={baseline_frame:prefix+'_base',baseline_parameters:baselineParameters,
+                            context:test.context,groups:test.groups,samples};
+  }
+  camera(defaultView);apply();draw();return results;
+ }
+ const controlResults=spec.control_tests?await auditControls():null;
+ const refs=metadata.FileReferences,queue=req('motion/cubismmotionqueuemanager').CubismMotionQueueManager,errors=[],expressions=[],motions=[];
+ const groupIds=name=>((metadata.Groups||[]).find(x=>x.Name===name)?.Ids||[]).map(id=>FW.getIdManager().getId(id));
+ function wireEffects(m){m.setEffectIds(groupIds('EyeBlink'),groupIds('LipSync'));}
+ for(const [i,file]of (refs.Expressions||[]).entries()){try{
+  apply();const buf=await fetchBuffer(file.File),motion=req('motion/cubismexpressionmotion').CubismExpressionMotion.create(buf,buf.byteLength),q=new queue();q.startMotion(motion,false,0);q.doUpdateMotion(model,0);q.doUpdateMotion(model,1);model.update();
+  const frame='expression_'+i;await snap(frame);expressions.push({file:file.File,name:file.Name,loaded_by_official_framework:true,actual_parameters:actualParameters(),frame,...inspect()});
+ }catch(e){errors.push({kind:'expression',file:file.File,error:String(e)});}}
+ for(const [group,files]of Object.entries(refs.Motions||{}))for(const [i,file]of files.entries()){try{
+  const buf=await fetchBuffer(file.File),raw=JSON.parse(new TextDecoder().decode(buf)),motion=req('motion/cubismmotion').CubismMotion.create(buf,buf.byteLength);if(!motion)throw Error('No motion created');wireEffects(motion);
+  const duration=raw.Meta.Duration,loop=!!raw.Meta.Loop;if(!(duration>0&&duration<=60))throw Error('Invalid or excessive duration');motion.setLoop(loop);if(motion.getLoop()!==loop)throw Error('Official loop state differs from metadata');
+  // Record the second lap. The Framework adds one source-frame interval when it wraps its queue clock.
+  const movie=spec.capture_idle===true&&group==='Idle'&&i===0;
+  if(movie&&(!loop||raw.Meta.Fps!==25))throw Error('Idle capture requires a looping 25 fps score');
+  const hz=movie?100:60,firstTick=movie?Math.round((duration+1/raw.Meta.Fps)*hz):0;
+  const q=new queue();q.startMotion(motion,false,0);const end=loop?duration*2+.1:duration+.1,steps=Math.ceil(end*hz),samples=[],changed=new Set();let max_geometry=0,max_opacity=0;
+  for(let n=0;n<=steps;n++){apply();q.doUpdateMotion(model,n/hz);model.update();const state=inspect();max_geometry=Math.max(max_geometry,state.geometry);max_opacity=Math.max(max_opacity,state.opacity);
+   for(const [k,id]of ids.entries())if(Math.abs(p.values[k]-p.defaultValues[k])>.001)changed.add(id);
+   const sample=movie?n>=firstTick&&n<firstTick+Math.round(duration*hz)&&(n-firstTick)%4===0:
+       n%Math.max(1,Math.round(duration*15))===0||n===steps||(loop&&[1,2].some(k=>Math.abs(n-Math.round(duration*k*hz))<=1));
+   if(sample){const frame='motion_'+motions.length+'_'+n;await snap(frame);samples.push({time:n/hz,frame,parameters:Object.fromEntries(ids.map((id,k)=>[id,p.values[k]]))});}
+  }motions.push({group,file:file.File,loaded_by_official_framework:true,duration,loop,official_loop_enabled:motion.getLoop(),steps,geometry:max_geometry,opacity:max_opacity,changed_parameters:[...changed],samples});
+ }catch(e){errors.push({kind:'motion',file:file.File,error:String(e)});}}
+ let physics=null;
+ if(refs.Physics){try{
+  const buf=await fetchBuffer(refs.Physics),phy=req('physics/cubismphysics').CubismPhysics.create(buf,buf.byteLength);if(!phy)throw Error('No physics created');apply();phy.stabilization(model);
+  const length=Math.max(4,Math.min(12,spec.physics_seconds||6)),samples=[],changed=new Set();let response=0;
+  for(let n=0;n<=length*60;n++){const t=n/60,driver={};if(ids.includes('ParamAngleX'))driver.ParamAngleX=t<2?Math.sin(t*3)*Math.min(20,p.maximumValues[ids.indexOf('ParamAngleX')]):0;
+   apply(driver);phy.evaluate(model,1/60);model.update();const state=inspect();response=Math.max(response,state.geometry);
+   for(const [k,id]of ids.entries())if(!(id in driver)&&Math.abs(p.values[k]-p.defaultValues[k])>.001)changed.add(id);
+   if(n%15===0){const frame='physics_'+n;await snap(frame);samples.push({time:t,frame,parameters:Object.fromEntries(ids.map((id,k)=>[id,p.values[k]]))});}
+  }physics={file:refs.Physics,loaded_by_official_framework:true,changed_output_parameters:[...changed],geometry:response,samples};
+  if(spec.control_tests&&ids.includes('ParamBreath')){
+   const bi=ids.indexOf('ParamBreath'),outputs=new Set();
+   apply();phy.stabilization(model);
+   for(let n=0;n<=360;n++){
+    const v=p.minimumValues[bi]+(p.maximumValues[bi]-p.minimumValues[bi])*(1-Math.cos(n*Math.PI/90))/2;
+    apply({ParamBreath:v});phy.evaluate(model,1/60);model.update();
+    for(const [k,id]of ids.entries())if(id!=='ParamBreath'&&Math.abs(p.values[k]-p.defaultValues[k])>.001)outputs.add(id);
+   }
+   physics.breath_only_outputs=[...outputs];
+  }
+  if(spec.hair_turn_cycle){
+   const axis=ids.indexOf('ParamAngleX'),lo=p.minimumValues[axis],hi=p.maximumValues[axis];
+   const checkpoints=new Map([[15,'live_minus_moving'],[30,'live_minus_end'],[120,'live_minus_hold'],
+    [150,'live_crossing'],[165,'live_plus_moving'],[180,'live_plus_end'],[270,'live_plus_hold'],
+    [300,'live_return'],[450,'live_settled']]);
+   apply();phy.stabilization(model);
+   for(let n=0;n<=450;n++){
+    const v=n<=30?lo*n/30:n<=120?lo:n<=150?lo*(150-n)/30:n<=180?hi*(n-150)/30:
+            n<=270?hi:n<=300?hi*(300-n)/30:0;
+    apply({ParamAngleX:v});phy.evaluate(model,1/60);model.update();
+    if(checkpoints.has(n))await capturePose(checkpoints.get(n),{ParamAngleX:v},false);
+   }
+  }
+ }catch(e){errors.push({kind:'physics',file:refs.Physics,error:String(e)});}}
+ const controls=document.querySelector('#controls');controls.textContent='Parameters';const values={};
+ for(const row of definitions){const label=document.createElement('label');label.textContent=row.id;const input=document.createElement('input');Object.assign(input,{type:'range',min:row.min,max:row.max,step:(row.max-row.min)/200||.01,value:row.default});input.oninput=()=>{values[row.id]=+input.value;apply(values);draw();};label.append(input);controls.append(label);}
+ apply();draw();window.setParameters=values=>{apply(values);draw();};
+ const result={kind:'generic_sdk_probe',status:'rendered_actual_official_Core_and_Framework',states:Object.keys(poses).length,definitions,sliders,poses,expressions,motions,physics,textures,load_errors:errors,nonfinite,flipped_triangles:flipped,
+  responsive_parameters:ids.filter(id=>sliders[id].geometry>.01||sliders[id].opacity>.001),unresponsive_parameters:ids.filter(id=>sliders[id].geometry<=.01&&sliders[id].opacity<=.001),source_pixels_modified:false,texture_downsampled:false,visual_acceptance:false};
+ if(geometryIds.length||controlResults)result.canvas={pixels_per_unit:unit,origin:[ox,oy],size:[cw,ch]};
+ if(controlResults)result.control_tests=controlResults;
+ await postFrame('/result',JSON.stringify(result));window.result=result;
+}
+main().catch(async e=>{window.result={kind:'generic_sdk_probe',status:'failed',error:String(e),stack:e.stack};await postFrame('/result',JSON.stringify(window.result));});
+</script>

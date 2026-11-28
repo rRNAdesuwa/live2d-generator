@@ -1,0 +1,36 @@
+{
+  "schema": "live2d-runtime-sources/1",
+  "comfyui": {
+    "url": "https://github.com/Comfy-Org/ComfyUI",
+    "commit": "8f04fd6ecf4a548937971e840af2a985529fab76",
+    "version": "0.42.0",
+    "license": "GPL-3.0",
+    "files": {
+      "main.py": "a25ef1dbc7159b79fbf1e596e2c901322d6248681020e520ea5b7f84f4f2dbec",
+      "folder_paths.py": "045a2ea987c0c7bcb0e47cbc46826ee34e82179562c85123f35ea3ff1c3e7ac4",
+      "comfy/cli_args.py": "01c4fed0b1b17c9c9bd3282b46fc728fd0252de37033706fbcf1d3f864268f46",
+      "comfy_extras/nodes_qwen.py": "61a5e27f90bb786cd4f6e76ee86920582ffef2ee3e65cde7b2278c7171c559e8"
+    },
+    "observed_packages": {
+      "torch": "2.11.0+cu130",
+      "numpy": "2.5.4",
+      "Pillow": "13.0.0",
+      "safetensors": "0.8.0",
+      "aiohttp": "3.14.5",
+      "transformers": "5.20.1",
+      "comfyui-frontend-package": "1.55.18",
+      "scipy": "1.18.1",
+      "PyYAML": "6.0.3",
+      "comfy-kitchen": "0.2.39"
+    }
+  },
+  "psd2live": {
+    "url": "https://github.com/tsunehimatoi/psd2live",
+    "version": "3.6.7",
+    "license": "GPL-3.0"
+  },
+  "node": {
+    "minimum_major": 24,
+    "sharp": "0.35.5"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "central-mouth-pointer/1",
+  "models": [
+    {
+      "kind": "normal",
+      "cmo3": "mouths/rig_v10/normal/mouth_normal_direction.cmo3",
+      "cmo3_sha256": "b91b4285ed3d03675040f930398994e2bca99def95e076a3ee2380b172ae78e8",
+      "psd": "mouths/rig_v10/normal/mouth_normal_source.psd",
+      "model3": "mouths/rig_v10/normal/sdk/mouth_normal_direction.model3.json"
+    },
+    {
+      "kind": "canine",
+      "cmo3": "mouths/rig_v10/canine/mouth_canine_direction.cmo3",
+      "cmo3_sha256": "1c9abf2369f75bbb4852bcb0fb2391d1aa7e577060ed0db5a9767cd32455fcce",
+      "psd": "mouths/rig_v10/canine/mouth_canine_source.psd",
+      "model3": "mouths/rig_v10/canine/sdk/mouth_canine_direction.model3.json"
+    },
+    {
+      "kind": "shark",
+      "cmo3": "mouths/rig_v10/shark/mouth_shark_direction.cmo3",
+      "cmo3_sha256": "74384e88ff2a4ade6273218bc63701e64c76225dcca22eaa761d8695c1816bab",
+      "psd": "mouths/rig_v10/shark/mouth_shark_source.psd",
+      "model3": "mouths/rig_v10/shark/sdk/mouth_shark_direction.model3.json"
+    },
+    {
+      "kind": "vampire",
+      "cmo3": "mouths/rig_v10/vampire/mouth_vampire_direction.cmo3",
+      "cmo3_sha256": "7684bae12d3df616b5d698b6abdb558b668e21bc3da0474d2d6a91c098306767",
+      "psd": "mouths/rig_v10/vampire/mouth_vampire_source.psd",
+      "model3": "mouths/rig_v10/vampire/sdk/mouth_vampire_direction.model3.json"
+    }
+  ],
+  "library_root": "E:\\work\\Programming\\live2D generator\\assets\\library",
+  "legacy_pointer": "output/mouth_assets/CURRENT_MOUTH_RIG.json"
+}

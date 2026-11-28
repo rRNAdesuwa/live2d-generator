@@ -1,0 +1,21 @@
+{
+  "status": "passed",
+  "synthetic_only": true,
+  "model_inference_started": false,
+  "checks": [
+    "grid_9_count_unique_ids_and_canvas",
+    "grid_25_count_unique_ids_and_canvas",
+    "exact_history_output_collected_without_glob",
+    "verified_qwen_resume_does_not_resubmit",
+    "real_psd_reopened_pixels_positions_order_srgb_and_incomplete_status",
+    "immutable_new_export_version",
+    "qwen_or_path_escape_rejected",
+    "optimized_source_rejected",
+    "duplicate_semantic_source_rejected",
+    "mutated_raw_source_rejected",
+    "stale_visual_review_rejected",
+    "unknown_submission_not_replayed",
+    "frozen_document_mismatch_halts"
+  ],
+  "fixture_path": "C:\\Users\\14108\\Documents\\Codex\\2026-11-08\\ds\\work\\psd_reset\\fixture_m5gzpqy7"
+}

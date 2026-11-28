@@ -1,0 +1,20 @@
+{
+  "project": "E:\\work\\Programming\\live2D generator",
+  "comfy_python": "E:\\work\\Programming\\image\\.venv\\Scripts\\python.exe",
+  "comfy_source": "E:\\work\\Programming\\image\\ComfyUI",
+  "comfy_endpoint": "http://127.0.0.1:47844",
+  "comfy_start": "scripts/start-local-services.ps1 -Service Comfy",
+  "qwen_model": "models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+  "qwen_text_encoder": "models/text_encoders/qwen3vl_8b_w4a8.safetensors",
+  "qwen_vae": "models/vae/qwen_image_2.1_vae_bf16.safetensors",
+  "seethrough_python": ".local/see-through-env/Scripts/python.exe",
+  "seethrough_source": "vendor/see-through",
+  "seethrough_commit": "df019de5129d6c4b406587a14c3501669441a783",
+  "seethrough_models": [
+    "models/see-through/layerdiff",
+    "models/see-through/depth"
+  ],
+  "psd_library": ".local/psdkit/psd_builder.py",
+  "models_redownload_needed": false,
+  "inference_or_quality_verified_this_reset": false
+}

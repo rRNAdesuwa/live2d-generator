@@ -1,0 +1,36 @@
+# Local runtimes, caches, and credentials (keep .local/psdkit source)
+.local/*
+!.local/psdkit/
+.local/psdkit/__pycache__/
+.local/psdkit/test/
+.venv/
+*.credentials*
+
+# Heavy third-party weights, vendored repos, and build dependencies
+models/
+vendor/
+node_modules/
+
+# Per-character inputs, workspaces, outputs, releases, and archives
+input/
+workspace/
+output/
+dist/
+runs/
+data/
+*.zip
+*.bak
+*.log
+WORKLOG.md
+agent.md
+
+# Large binary project asset pack (distributed separately per README.md)
+assets/library/mouths/
+assets/library/rig_templates/
+assets/library/expressions/
+assets/library/inventory.json
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo

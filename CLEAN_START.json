@@ -1,0 +1,19 @@
+{
+  "schema": "psd-clean-start/1",
+  "prepared_date": "2026-11-09",
+  "timezone": "Asia/Tokyo",
+  "scope": "new experiment through PSD output only",
+  "archive": "E:\\work\\Programming\\live2D generator_history\\20261109_psd_reset_d731e1e1",
+  "archived_items": 110,
+  "archived_files": 18186.0,
+  "archived_bytes": 4809312532.0,
+  "permanent_deletions": 0,
+  "active_run_count": 0,
+  "accepted_material_count": 0,
+  "model_inference_started": false,
+  "protected_document_unchanged": true,
+  "protected_lock_unchanged": true,
+  "entrypoint": "AGENTS.md",
+  "guide": "docs/PSD操作指南.md",
+  "legacy_archive_auto_use_allowed": false
+}
