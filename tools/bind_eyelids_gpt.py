@@ -208,11 +208,27 @@ def measure_eye(doc, images, side):
     }
 
 
-def bind_eyelids(doc, images, arc_sag_ratio=0.115, lash_thickness=0.90, smile_arch_ratio=0.095, remesh=True):
-    """Apply GPT-style thick upward-opening U-arc blink and inverted-arc smile to both eyes."""
+def bind_eyelids(doc, images, arc_sag_ratio=0.115, lash_thickness=0.88, smile_arch_ratio=0.095, remesh=True):
+    """Apply GPT-style thick upward-opening U-arc blink aligned to measured neutral face tilt."""
+    # 1) Measure both eyes first so we can compute the true neutral face roll angle (tilt)
+    #    from left-to-right eye-white centroids instead of relying on noisy per-eye corner slopes.
+    recs = {}
+    eye_centroids = {}
+    for side in ("LEFT", "RIGHT"):
+        recs[side] = measure_eye(doc, images, side)
+        w_xy, _, _ = mesh_rgba_in_canvas(doc, images, f"Native_eye_white_{side}")
+        eye_centroids[side] = w_xy.mean(axis=0)
+
+    cL, cR = eye_centroids["LEFT"], eye_centroids["RIGHT"]
+    p_left, p_right = (cL, cR) if cL[0] < cR[0] else (cR, cL)
+    face_tilt_rad = math.atan2(float(p_right[1] - p_left[1]), float(p_right[0] - p_left[0]))
+    # Clamp tilt to a sensible face-roll range (+-18 deg) as safety guard
+    face_tilt_rad = max(-math.radians(18.0), min(math.radians(18.0), face_tilt_rad))
+    tilt_slope = math.tan(face_tilt_rad)
+
     eye_records = {}
     for side, short in (("LEFT", "L"), ("RIGHT", "R")):
-        rec = measure_eye(doc, images, side)
+        rec = recs[side]
         opening = f"ParamEye{short}Open"
         smile = f"ParamEye{short}Smile"
         for pid, default in ((opening, 1.0), (smile, 0.0)):
@@ -222,7 +238,11 @@ def bind_eyelids(doc, images, arc_sag_ratio=0.115, lash_thickness=0.90, smile_ar
 
         xs, tops, bots = rec["columns"], rec["top"], rec["bottom"]
         x0, x1, span = rec["x0"], rec["x1"], max(4.0, rec["span"])
-        y_left, y_right = rec["left_corner_y"], rec["right_corner_y"]
+        cx = rec["cx"]
+        # Anchor closed eye vertical center from this eye's corner midpoint, then orient the
+        # closed-lid baseline along the measured whole-face tilt angle so both eyes stay parallel
+        # to the character's actual face plane!
+        eye_mid_y = 0.5 * (rec["left_corner_y"] + rec["right_corner_y"])
         # Sag downward (+y in image coords) at center => upward-opening U-arc!
         sag_px = max(2.2, arc_sag_ratio * span)
         smile_arch_px = max(2.0, smile_arch_ratio * span)
@@ -253,42 +273,58 @@ def bind_eyelids(doc, images, arc_sag_ratio=0.115, lash_thickness=0.90, smile_ar
             height = np.maximum(bottom - top, 2.0)
 
             # Smooth normalized horizontal coordinate u in [0, 1] across the eye span,
-            # with linear tangent continuation past the corners (prevents corner hooks).
+            # with bounded soft continuation past the corners (prevents outer corner hooks/frames).
             t_raw = (px - x0) / span
             t_clamped = np.clip(t_raw, 0.0, 1.0)
-            baseline = y_left + (y_right - y_left) * t_raw
-            parabola = 4.0 * t_clamped * (1.0 - t_clamped) + 4.0 * (1.0 - 2.0 * t_clamped) * (t_raw - t_clamped)
+            t_ext = np.tanh((t_raw - t_clamped) * 1.4) / 1.4
+            dx_from_cx = (t_clamped + t_ext - 0.5) * span
+            baseline = eye_mid_y + tilt_slope * dx_from_cx
+            parabola = 4.0 * t_clamped * (1.0 - t_clamped) + 4.0 * (1.0 - 2.0 * t_clamped) * t_ext
             # Normal closed eye: upward-opening shallow U-arc (center dips DOWN, +sag_px).
             closed_neutral = baseline + sag_px * parabola
             # Smile closed eye: downward-opening happy crescent (center lifts UP, -smile_arch_px).
             closed_smile = (baseline - 0.25 * rec["max_open"]) - smile_arch_px * parabola
 
-            # Keep upper-lid boundary slightly below the real lash bottom so the entire bold
-            # upper eyelash stroke sits in the `y < top_hinge` band and retains ~90% thickness!
-            top_hinge = top + 0.10 * height
-            bot_hinge = bottom - 0.08 * height
+            # Band boundaries separating:
+            #   1) Crease / upper-lid skin above main lash stroke -> folds softly (~28%) onto lash top
+            #   2) Main upper lash stroke (`crease_hinge .. top_hinge`) -> keeps bold stroke (~86%)
+            #      NOTE: `top_hinge` sits slightly INSIDE the solid upper lash bottom (`top - 0.06*height`)
+            #      so zero transparent skin gap ever separates upper lash from the closed seam!
+            #   3) Eye aperture (`top_hinge .. bot_hinge`) -> collapses to 1% (strictly monotonic)
+            #   4) Lower eyelid rim (`py > bot_hinge`) -> compresses tightly to 4% directly into the
+            #      solid upper-lash bottom edge so NO second ghost line remains below the closed lid!
+            top_hinge = top - 0.06 * height
+            bot_hinge = bottom + 0.04 * height
             aperture = np.maximum(bot_hinge - top_hinge, 1.5)
+            lash_band = max(3.0, min(rec["stroke_thickness_px"] * 1.15, 0.30 * rec["max_open"]))
+            crease_hinge = top_hinge - lash_band
 
             cells = []
             for smiling, opened in itertools.product((0.0, 1.0), OPEN_KEYS):
                 closed_curve = (1.0 - smiling) * closed_neutral + smiling * closed_smile
-                # As eye closes: lower lid rises slightly to meet the closed U-arc; upper lid descends to meet it!
+                # As eye closes: lower lid rises smoothly to meet the closed U-arc; upper lid descends to meet it!
                 smile_lower_lift = smiling * (0.20 * height + 0.14 * rec["max_open"] * np.maximum(0.0, 4.0 * t_clamped * (1.0 - t_clamped)))
                 lower_target = opened * (bot_hinge - smile_lower_lift) + (1.0 - opened) * closed_curve
-                # At opened=0, aperture shrinks to 2% (monotonic, non-inverting) so upper & lower rims meet!
-                ratio = max(opened, 0.02) * (1.0 - 0.35 * smiling)
+                # At opened=0, aperture shrinks to 1% (monotonic, non-inverting) so upper & lower rims fuse!
+                ratio = max(opened, 0.01) * (1.0 - 0.35 * smiling)
                 upper_target = lower_target - ratio * aperture
-                # Preserve bold upper eyelash thickness (~90% at closed) and full lower lid rim thickness (~88%)!
-                upper_thick = 1.0 - (1.0 - lash_thickness) * (1.0 - opened)
-                lower_thick = 1.0 - (1.0 - min(0.92, lash_thickness)) * (1.0 - opened)
+                # Main upper lash keeps bold stroke (~86%); crease folds (~28%); lower rim tucks completely (~4%)!
+                upper_thick = 1.0 - (1.0 - min(0.86, lash_thickness)) * (1.0 - opened)
+                crease_thick = 1.0 - 0.72 * (1.0 - opened)
+                lower_thick = 1.0 - 0.96 * (1.0 - opened)
 
+                crease_target = upper_target - lash_band * upper_thick
                 mapped_y = np.where(
-                    py < top_hinge,
-                    upper_target + (py - top_hinge) * upper_thick,
+                    py < crease_hinge,
+                    crease_target + (py - crease_hinge) * crease_thick,
                     np.where(
-                        py > bot_hinge,
-                        lower_target + (py - bot_hinge) * lower_thick,
-                        upper_target + (py - top_hinge) * ratio,
+                        py < top_hinge,
+                        upper_target + (py - top_hinge) * upper_thick,
+                        np.where(
+                            py > bot_hinge,
+                            lower_target + (py - bot_hinge) * lower_thick,
+                            upper_target + (py - top_hinge) * ratio,
+                        ),
                     ),
                 )
                 moved = native.copy()
@@ -358,6 +394,7 @@ def bind_eyelids(doc, images, arc_sag_ratio=0.115, lash_thickness=0.90, smile_ar
             "closed_sag_px": round(sag_px, 2),
             "measured_lash_thickness_px": rec["stroke_thickness_px"],
             "lash_thickness_retention": lash_thickness,
+            "measured_face_tilt_deg": round(math.degrees(face_tilt_rad), 3),
         }
     return eye_records
 

@@ -123,7 +123,7 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 ## 4. SeeThrough与PSD
 
 - 环境：.local/see-through-env/Scripts/python.exe，一律-B。源码vendor/see-through固定commit df019de5129d6c4b406587a14c3501669441a783；权重models/see-through/layerdiff和depth。
-- 03_split.py调用tools/run_seethrough.py，每图独立原生推理；新计划整套统一1280、30步、seed42、group_offload。头部须覆盖角耳饰；确需扩展crop则记录范围、逆变换与来源，不能悄悄回到裁切不全的旧入口。
+- 03_split.py调用tools/run_seethrough.py，每图独立原生推理；新计划整套统一1280、30步、seed42、group_offload。头部须覆盖角耳饰；确需扩展crop则记录范围、逆变换与来源，不能悄悄回到裁切不全的旧入口。若原生 `face.png` 在额顶/太阳穴补色越界、超出 `front hair.png` 压盖在 `back hair.png` 上导致露头皮，运行 `& $taskPython -B tools/fix_face_scalp.py --face '<face.png>' --front-hair '<front hair.png>' --back-hair '<back hair.png>' --eyebrow '<eyebrow.png>' --eyewhite '<eyewhite.png>' --output '<face_trimmed.png>' --preview '<preview.png>'`，确认 `exposed_scalp_after_px == 0` 后再入 PSD。
 - 合法原生能力：训练语义生成、原生左右细分、depth/LaMa进一步细分。LaMa可在CPU执行原神经权重；这不等于cv2.inpaint或手绘填色。只处理阻碍使用的部件，先读原入口参数，不另写颜色裁切器冒充原生细分。
 - optimized/further_extr会贴回输入鼻嘴，不能作为合法拆层来源；raw、原生派生、通用库分别记来源类别。输入整图、中间head、src_img/src_head和预览不是可入PSD的独立层。
 - 04_export_psd.py调用tools/psd_workflow.py export；它实际重开PSD比对RGBA、坐标、顺序、可见性。不支持的原生细分先扩展来源注册，不能绕过门禁或假称已支持。最终PSD在output/psd/<项目>/export_NNN，processed保存指向交付的清单。
@@ -226,8 +226,8 @@ parameters读取真实min/max再设置运行值，不创建关键形；角度和
 - ArtMesh 源 `positions` 为画布像素；WarpDeformer 键形坐标一律是 `parent_local`（父级为 Warp 时为归一化 `0..1`，父级为 Rotation/根时为局部像素坐标），换算画布像素统一用 `cubism_attachment.affine(local_v, canvas_v)` 实测拟合，不要手猜单位。
 - 官方 SDK `geometry_pose_*.json` 为 Cubism unit 坐标，换算画布像素统一为 `x = origin[0] + u * ppu`，`y = origin[1] - v * ppu`（`origin_pixels` 与 `pixels_per_unit` 读同目录 `native_settings.json`）。
 - 四角复核通过后，优先直接调用 `tools/bind_front_hair_turn.py --source <四角后CMO3> --runtime <同版.model3.json> --output <新目录>` 建立前发与后发各自的紧密包围盒转向并自动输出验证拼图与覆盖指标；禁止把前发和后发塞进同一个 `[0,0,1,1]` 全画布 Warp 或对前发套用平面 `rotate3d`。
-- 眨眼与头部 Z 轴倾角优先直接调用 `tools/bind_eyelids_gpt.py --source <CMO3> --output <新目录>`：基于眼白与睫毛真实纹理自动划密网格（32×24），上下眼眶在开口向上浅弧（∪）上重合且保留粗眼线厚度（≥85%），闭眼时同步隐藏眼白与虹膜，并自动核查/修复所有旋转变形器使其最外侧键位覆盖参数完整 `[minValue, maxValue]`（杜绝拉大 `ParamAngleZ` 超过子区间后头部消失）。
-- 嘴部默认调用 `tools/bind_mouth_v2.py --source <CMO3> --face <face.png> --mouth <mouth.png> --output <新目录> --kind <normal|canine|shark|vampire>`：按官方 Live2D Cubism 教程实现**角色同色皮肤上下嘴唇闭合 + 手绘笔触口腔内件（`assets/library/mouths/art_v2/`）+ 剪贴蒙版**，全程 `opacity=1.0` 连续 3×3 变形并自动跑官方 Web SDK 15 帧实拍验证图（3×3 口型 + 大角度转头闭嘴/开口）。
+- 眨眼与头部 Z 轴倾角优先直接调用 `tools/bind_eyelids_gpt.py --source <CMO3> --output <新目录>`：先测量双目眼白质心连线得出原始面部倾斜角 `face_tilt` 统一对齐双眼闭眼基线，基于眼白与睫毛真实纹理自动划密网格（32×24），按四带分级压缩（主上睫毛保持 86%–88% 粗度、上方双眼皮柔和压贴、下眼睑紧贴收融至 4% 彻底消除闭眼上下幽灵外框线与下方残线），闭眼时同步隐藏眼白与虹膜，并自动核查/修复所有旋转变形器使其最外侧键位覆盖参数完整 `[minValue, maxValue]`（杜绝拉大 `ParamAngleZ` 超过子区间后头部消失）。
+- 嘴部默认调用 `tools/bind_mouth_v2.py --source <CMO3> --face <face.png> --mouth <mouth.png> --output <新目录> --kind <normal|canine|shark|vampire>`：按官方 Live2D Cubism 教程实现**角色同色皮肤上下嘴唇闭合 + 瘦牙版手绘笔触口腔内件（`assets/library/mouths/art_v2/`）+ 剪贴蒙版**，自动按目标画布嘴宽做预乘 Alpha 分辨率自适应柔化以融入原画笔触，自动给嘴部 XY 父变形器施加 3D 鼻突/下巴内收垂直深度错切与远窄近宽透视（使鼻–下巴连线穿过嘴部几何中心），全程 `opacity=1.0` 连续 3×3 变形并输出官方 Web SDK 15 帧实拍验证图。
 
 ### 5.1 空对话绑定测试的文件接口
 

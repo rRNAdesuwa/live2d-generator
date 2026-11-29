@@ -42,6 +42,7 @@ from mouth_v2_artwork import (
     CANON_HW,
     CANON_SIZE,
     _eval_lip_curves_canon,
+    apply_resolution_adaptive_blur,
     extract_character_skinned_lips,
     render_v2_mouth_interiors,
 )
@@ -136,12 +137,14 @@ def deform_vertices_canon(slot: str, pts_canon: np.ndarray, open_y: float, form:
             eff_lo = y_lo_t + 2.5
             y_dst = CANON_CY + eff_up + t_v * (eff_lo - eff_up)
     elif slot == "teeth_upper":
-        # Follow upper lip smoothly; when closed, tuck right behind closed seam
+        # Follow upper lip 1:1 and gently tuck higher when mouth is half-open or pout-O
+        # so small mouths never fill with white teeth and wide smiles show a delicate slim tooth rim.
         if open_y <= 1e-4:
             y_closed = 0.5 * (y_up_t + y_lo_t)
-            y_dst = y + (y_closed - y_up_ref) * 0.92
+            y_dst = y + (y_closed - y_up_ref) - 10.0
         else:
-            y_dst = y + (y_up_t - y_up_ref) * 0.92
+            tuck = 11.0 * (1.0 - open_y) + 6.5 * max(0.0, -form) + 1.5
+            y_dst = y + (y_up_t - y_up_ref) - tuck
     elif slot == "tongue":
         # Ride smoothly with lower lip
         if open_y <= 1e-4:
@@ -153,6 +156,137 @@ def deform_vertices_canon(slot: str, pts_canon: np.ndarray, open_y: float, form:
         raise ValueError(f"Unknown slot: {slot}")
 
     return np.stack([x_dst, y_dst], axis=1)
+
+
+def enhance_mouth_3d_turn(doc: ModelDocument, mouth_parent_guid) -> dict | None:
+    """Apply true 3D cylindrical/spherical mouth perspective to the mouth's XY WarpDeformer.
+
+    Cubism AutoFace's default mouth WarpDeformer (typically e.g. Warp34) mostly translates the mouth
+    without realistic horizontal foreshortening (~cos 30 deg), far-side asymmetric compression, or
+    pitch lip-arch curvature — making an open mouth look flat/pasted-on during +-30 deg head turns.
+
+    This refines the 9-key (ParamAngleX x ParamAngleY) WarpDeformer in-place while keeping (0, 0)
+    bit-exact identical and preserving AutoFace's overall mouth anchor trajectory.
+    """
+    parent_src = None
+    target_uuid = mouth_parent_guid.get("uuid")
+    for s in doc.sources:
+        g = doc.source_guid(s)
+        if g is not None and g.get("uuid") == target_uuid:
+            parent_src = s
+            break
+    if parent_src is None or parent_src.tag != "CWarpDeformerSource":
+        return None
+
+    parent_id = doc.source_id(parent_src)
+    forms = doc.forms(parent_src)
+    if len(forms) < 4:
+        return None
+    axis_keys = {}
+    for pmap, _ in forms:
+        for k, v in pmap.items():
+            axis_keys.setdefault(k, set()).add(float(v))
+    if "ParamAngleX" not in axis_keys or "ParamAngleY" not in axis_keys:
+        return None
+
+    # Determine Y-axis orientation in parent_local space: compare ParamAngleY < 0 (look down) vs 0
+    cy_by_y = {}
+    pts_by_key = {}
+    for pmap, form in forms:
+        pos_el = next((n for n in form.iter() if n.get("xs.n") == "positions" and n.text), None)
+        if pos_el is None:
+            continue
+        pts = np.fromstring(pos_el.text, sep=" ").reshape(-1, 2)
+        ax = float(pmap.get("ParamAngleX", 0.0))
+        ay = float(pmap.get("ParamAngleY", 0.0))
+        pts_by_key[(ax, ay)] = (pmap, pts)
+        if abs(ax) < 1e-4:
+            cy_by_y[ay] = float(pts[:, 1].mean())
+    if (0.0, 0.0) not in pts_by_key:
+        return None
+
+    _, pts0 = pts_by_key[(0.0, 0.0)]
+    w0 = float(pts0[:, 0].max() - pts0[:, 0].min())
+    h0 = float(pts0[:, 1].max() - pts0[:, 1].min())
+    if w0 < 1e-3 or h0 < 1e-3:
+        return None
+
+    # If looking down (ay < 0) increases Y, then +Y is DOWN (canvas pixel convention); else +Y is UP.
+    y_down_sign = 1.0
+    neg_ys = [k for k in cy_by_y if k < -1.0]
+    if neg_ys and 0.0 in cy_by_y:
+        y_down_sign = 1.0 if (cy_by_y[min(neg_ys)] >= cy_by_y[0.0]) else -1.0
+
+    max_ax = max(abs(k) for k in axis_keys["ParamAngleX"]) or 30.0
+    max_ay = max(abs(k) for k in axis_keys["ParamAngleY"]) or 30.0
+
+    # Measure neutral normalized control coordinates (u, v) in [-1, 1]
+    cx0 = 0.5 * (pts0[:, 0].min() + pts0[:, 0].max())
+    cy0 = 0.5 * (pts0[:, 1].min() + pts0[:, 1].max())
+    hw0 = 0.5 * w0
+    hh0 = 0.5 * h0
+    u0 = np.clip((pts0[:, 0] - cx0) / hw0, -1.0, 1.0)
+    v0 = np.clip((pts0[:, 1] - cy0) / hh0, -1.0, 1.0)
+
+    cells = []
+    stats = {}
+    for (ax, ay), (pmap, pts) in pts_by_key.items():
+        if abs(ax) < 1e-4 and abs(ay) < 1e-4:
+            new_pts = pts.copy()
+        else:
+            sx = ax / max_ax  # -1 = look left (left side is far), +1 = look right (right side is far)
+            sy = ay / max_ay  # +1 = look up, -1 = look down
+            # Preserve AutoFace's center translation (cx, cy), apply clean 3D cylindrical perspective around it
+            cx = float(pts[:, 0].mean())
+            cy = float(pts[:, 1].mean())
+            cx_adj = cx
+
+            # 1) 3D anatomical vertical depth parallax (nose protrudes more than recessed chin!):
+            #    In 3D, upper mouth (near nose, larger Z) sweeps a larger horizontal arc than lower mouth
+            #    (near recessed chin, smaller Z). `v_down` is -1 at top (near nose) and +1 at bottom (near chin).
+            v_down = v0 * y_down_sign
+            # Top (near nose) protrudes toward turn direction (+sx); bottom (near chin) recedes inward (-sx),
+            # tuned to the sweet spot (-0.01) so the nose-to-chin line passes cleanly through the mouth center!
+            shear_x = sx * hh0 * (-0.01 - 0.24 * v_down)
+
+            # 2) Yaw horizontal foreshortening (~0.82x upper, ~0.77x lower tapering toward chin) +
+            #    far-side asymmetric compression (far side u0*sx > 0 compresses tighter, near side fuller).
+            yaw_w_scale = 1.0 - (0.17 + 0.05 * np.maximum(0.0, v_down)) * abs(sx)
+            u_persp = (u0 + 0.145 * sx * (1.0 - u0 * u0)) * yaw_w_scale
+
+            # 3) Subtle vertical perspective taper on the far side + pitch vertical foreshortening
+            far_factor = np.maximum(0.0, u0 * sx)
+            v_scale = (1.0 - 0.08 * abs(sx) * far_factor) * (1.0 - 0.08 * abs(sy))
+            v_persp = v0 * v_scale
+
+            # 4) Cylindrical arch curvature:
+            #    - Yaw: far corner lifts slightly along curved jawline (up = -y_down_sign)
+            #    - Pitch: look up (sy>0) arches center UP & corners DOWN; look down (sy<0) dips center DOWN & lifts corners UP
+            dy_yaw = -y_down_sign * 0.065 * hh0 * (u0 * sx)
+            dy_pitch = y_down_sign * 0.11 * hh0 * sy * (u0 * u0 - 0.35)
+
+            new_x = cx_adj + u_persp * hw0 + shear_x
+            new_y = cy + v_persp * hh0 + dy_yaw + dy_pitch
+            new_pts = np.column_stack([new_x, new_y])
+
+        stats[f"X={ax:+.0f},Y={ay:+.0f}"] = {
+            "w_before": round(float(pts[:, 0].max() - pts[:, 0].min()), 2),
+            "w_after": round(float(new_pts[:, 0].max() - new_pts[:, 0].min()), 2),
+        }
+        cells.append({
+            "parameters": dict(pmap),
+            "template_parameters": dict(pmap),
+            "positions": new_pts.tolist(),
+        })
+
+    doc.apply({
+        "op": "set_keyform_grid",
+        "target": parent_id,
+        "space": "parent_local",
+        "keys": {k: sorted(v) for k, v in axis_keys.items()},
+        "forms": cells,
+    })
+    return {"deformer": parent_id, "y_down_sign": y_down_sign, "widths": stats}
 
 
 def bind_mouth(
@@ -187,12 +321,20 @@ def bind_mouth(
         }
     else:
         interiors = render_v2_mouth_interiors(kind, size=CANON_SIZE)
-    for slot, im in interiors.items():
-        im.save(parts_dir / f"{slot}.png")
+
+    # Apply resolution-adaptive painterly softening matching the character's target canvas scale
+    eff_px_per_canon = float(meta["px_per_canon"]) * float(width_scale)
+    slot_images_raw = {**interiors, "lip_lower_skin": skinned["lip_lower_skin"], "lip_upper_skin": skinned["lip_upper_skin"]}
+    slot_images = {}
+    for slot, im in slot_images_raw.items():
+        # Keep lip skin skirts' inner cut crisp while softly antialiasing RGB & interior edges
+        blur_a = slot in ("mouth_inner", "tongue", "teeth_upper")
+        soft_im = apply_resolution_adaptive_blur(im, eff_px_per_canon, blur_strength=0.28, blur_alpha=blur_a)
+        slot_images[slot] = soft_im
+        soft_im.save(parts_dir / f"{slot}.png")
 
     # 3. Build 5-layer 1280x1280 import PSD placing each 512x512 mouth asset at (0,0) so its native
     #    coords equal canonical [0..512] cleanly, then import into template CMO3 via cubism_bootstrap.py
-    slot_images = {**interiors, "lip_lower_skin": skinned["lip_lower_skin"], "lip_upper_skin": skinned["lip_upper_skin"]}
     # Determine canvas size from face.png (usually 1280x1280)
     with Image.open(face_png) as fim:
         canvas_w, canvas_h = fim.size
@@ -334,6 +476,9 @@ def bind_mouth(
             except Exception:
                 pass
 
+    # Apply true 3D cylindrical/spherical perspective to the mouth's XY parent WarpDeformer
+    turn3d_info = enhance_mouth_3d_turn(doc, mouth_parent_guid)
+
     authored = out_dir / "MouthV2_Authored.cmo3"
     doc.write_new(authored)
     save_spec = out_dir / "save_spec.json"
@@ -383,6 +528,7 @@ def bind_mouth(
         "final_cmo3": str(final_cmo3),
         "model3": str(model3_path),
         "draw_orders": {IDS[s]: base_do + 1 + i for i, s in enumerate(SLOTS)},
+        "turn3d_perspective": turn3d_info,
         "extraction_meta": meta,
     }
 

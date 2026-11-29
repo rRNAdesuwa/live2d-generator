@@ -182,24 +182,24 @@ def render_v2_mouth_interiors(kind: MouthKind = "normal", size: int = CANON_SIZE
     tongue_rgba[..., :3] = tg_rgb.astype(np.uint8)
     tongue_rgba[..., 3] = np.clip(tongue_a * 255.0, 0, 255).astype(np.uint8)
 
-    # 3. TEETH_UPPER: warm ivory with delicate hand-drawn G-pen bottom contour (Mao-inspired finesse!)
-    teeth_base_y = -20.0 - 11.5 * (ax ** 2.1) + 0.45 * fine
+    # 3. TEETH_UPPER: warm ivory with delicate hand-drawn G-pen bottom contour (subtle slim anime rim!)
+    teeth_base_y = -34.5 - 9.0 * (ax ** 2.0) + 0.35 * fine
     if kind == "normal":
         y_teeth_bot = teeth_base_y
     elif kind == "canine":
         # Cute little anime yaeba fang on viewer-right side (nx ≈ +0.44), smoothly organic tip
-        fang = 15.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx - 0.43) / 0.135), 1.42)
+        fang = 12.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx - 0.43) / 0.13), 1.42)
         y_teeth_bot = teeth_base_y + fang
     elif kind == "vampire":
-        fang_r = 17.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx - 0.44) / 0.125), 1.32)
-        fang_l = 17.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx + 0.44) / 0.125), 1.32)
+        fang_r = 13.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx - 0.44) / 0.12), 1.32)
+        fang_l = 13.5 * np.power(np.maximum(0.0, 1.0 - np.abs(nx + 0.44) / 0.12), 1.32)
         y_teeth_bot = teeth_base_y + np.maximum(fang_l, fang_r)
     elif kind == "shark":
         tooth_period = 0.27
         phase = ((nx + 0.135) % tooth_period) / tooth_period
         tri = 1.0 - np.abs(phase * 2.0 - 1.0)
         env = 1.0 - _smoothstep(0.74, 0.96, ax)
-        y_teeth_bot = teeth_base_y - 3.5 + 17.0 * np.power(tri, 1.15) * env
+        y_teeth_bot = teeth_base_y - 2.5 + 13.0 * np.power(tri, 1.15) * env
     else:
         raise ValueError(f"Unknown mouth kind: {kind}")
 
@@ -239,6 +239,43 @@ def render_v2_mouth_interiors(kind: MouthKind = "normal", size: int = CANON_SIZE
         "tongue": down(tongue_rgba),
         "teeth_upper": down(teeth_rgba),
     }
+
+
+def apply_resolution_adaptive_blur(
+    img: Image.Image,
+    px_per_canon: float,
+    blur_strength: float = 0.36,
+    blur_alpha: bool = True,
+) -> Image.Image:
+    """Adaptively soften a 512x512 canonical mouth texture to match the target character's canvas resolution.
+
+    When a high-res 512px mouth texture is mapped onto a small mouth on a 1280px full-body canvas
+    (e.g. ~20px wide, down_ratio ~12x), overly sharp synthetic lines clash with the softer painterly
+    antialiased pixels of the surrounding SeeThrough face/eyes. Premultiplied-alpha Gaussian softening
+    proportional to `1 / px_per_canon` blends the mouth seamlessly into any character resolution
+    without dark fringe halos.
+    """
+    if px_per_canon <= 0.0 or blur_strength <= 0.0:
+        return img
+    down_ratio = 1.0 / float(px_per_canon)  # canonical pixels per target canvas pixel
+    sigma = float(np.clip(blur_strength * down_ratio, 0.45, 4.2))
+    arr = np.asarray(img.convert("RGBA")).astype(np.float32)
+    rgb = arr[..., :3]
+    a = arr[..., 3:4] / 255.0
+
+    # Premultiplied-alpha blur MUST divide by blurred alpha (never raw alpha!)
+    # so sharp alpha cuts (like lip seam borders) never darken into gray lines!
+    premul = rgb * a
+    premul_b = cv2.GaussianBlur(premul, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    a_blurred = cv2.GaussianBlur(a[..., 0], (0, 0), sigmaX=sigma, sigmaY=sigma)[..., None]
+
+    denom = np.maximum(a_blurred, 1e-4)
+    rgb_out = np.where(a_blurred > 1e-3, premul_b / denom, rgb)
+    a_out = a_blurred if blur_alpha else a
+    out = np.zeros_like(arr, dtype=np.uint8)
+    out[..., :3] = np.clip(np.round(rgb_out), 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(np.round(a_out[..., 0] * 255.0), 0, 255).astype(np.uint8)
+    return Image.fromarray(out, mode="RGBA")
 
 
 def extract_character_skinned_lips(

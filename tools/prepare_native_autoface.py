@@ -21,6 +21,28 @@ def main(materials,out,resume=False,indexed_expressions=False):
     if (out/'NativeFrontPrepared.cmo3').exists():raise FileExistsError('Prepared model already exists')
     original=json.loads(Path(materials).read_text(encoding='utf-8-sig'))
     collar_images,collar_record=collar_planes(original['layers'])
+    # Auto-guard against SeeThrough face.png scalp over-painting protruding past front_hair over back_hair
+    scalp_record=None
+    slot_map={src['slot']:Path(src['source']) for src in original['layers'] if src['pose']=='center_level'}
+    if {'face','hair_front','hair_back'}<=slot_map.keys():
+        try:
+            from fix_face_scalp import trim_face_scalp
+            trimmed_face=out/'face_scalp_trimmed.png'
+            res_s=trim_face_scalp(
+                face_png=slot_map['face'],
+                front_hair_png=slot_map['hair_front'],
+                back_hair_png=slot_map['hair_back'],
+                eyebrow_png=slot_map.get('brow'),
+                eyewhite_png=slot_map.get('eye_white'),
+                output_png=trimmed_face,
+            )
+            if res_s.get('exposed_scalp_before_px',0)>=80:
+                collar_images['face']=Image.open(trimmed_face).convert('RGBA')
+                scalp_record=res_s
+            elif trimmed_face.exists():
+                trimmed_face.unlink()
+        except Exception as exc:
+            scalp_record={'status':'skipped','reason':str(exc)}
     rows=[];layers=[];parts={}
     canvas=None
     # Left/Right here follow the character's side (viewer-right is character-left).
@@ -92,6 +114,7 @@ def main(materials,out,resume=False,indexed_expressions=False):
             'user_acceptance':False,'source_pixels_modified':False}
     if indexed_rows:result['indexed_expression_parts']=indexed_rows
     if collar_record:result['native_collar_planes']=collar_record
+    if scalp_record:result['face_scalp_guard']=scalp_record
     save(out/'materials.json',result);print(json.dumps({'model':str(model),'layers':len(rows),'parts':list(parts)}),flush=True)
 
 if __name__=='__main__':

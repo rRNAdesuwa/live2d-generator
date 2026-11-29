@@ -30,24 +30,27 @@
   "kinds": {
     "normal": {
       "mouth_inner": {
-        "png": "normal/mouth_inner.png",
+        "path": "normal/mouth_inner.png",
         "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "bytes": 28723,
         "size": [
           512,
           512
         ]
       },
       "tongue": {
-        "png": "normal/tongue.png",
+        "path": "normal/tongue.png",
         "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "bytes": 26573,
         "size": [
           512,
           512
         ]
       },
       "teeth_upper": {
-        "png": "normal/teeth_upper.png",
-        "sha256": "69ea54ee4a2f0243e588816eea8e08046d203c65274e8ea6fe603ac53b267a3d",
+        "path": "normal/teeth_upper.png",
+        "sha256": "8372af5944e1c0b5d4734217d853c74f875b36335d1f2561ece0f13a106990a6",
+        "bytes": 6442,
         "size": [
           512,
           512
@@ -56,24 +59,27 @@
     },
     "canine": {
       "mouth_inner": {
-        "png": "canine/mouth_inner.png",
+        "path": "canine/mouth_inner.png",
         "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "bytes": 28723,
         "size": [
           512,
           512
         ]
       },
       "tongue": {
-        "png": "canine/tongue.png",
+        "path": "canine/tongue.png",
         "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "bytes": 26573,
         "size": [
           512,
           512
         ]
       },
       "teeth_upper": {
-        "png": "canine/teeth_upper.png",
-        "sha256": "f6b2a5ffdc0f9bfa5e968a87e23d49eca8ddf62c8f79b7731625ad08d2df3c8a",
+        "path": "canine/teeth_upper.png",
+        "sha256": "88162740503ccf06986664f534195a819ff192774d404d39e68082f59385e243",
+        "bytes": 7264,
         "size": [
           512,
           512
@@ -82,24 +88,27 @@
     },
     "shark": {
       "mouth_inner": {
-        "png": "shark/mouth_inner.png",
+        "path": "shark/mouth_inner.png",
         "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "bytes": 28723,
         "size": [
           512,
           512
         ]
       },
       "tongue": {
-        "png": "shark/tongue.png",
+        "path": "shark/tongue.png",
         "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "bytes": 26573,
         "size": [
           512,
           512
         ]
       },
       "teeth_upper": {
-        "png": "shark/teeth_upper.png",
-        "sha256": "4258222149175fa240ce6f4a50a0f7f37f2e0529527724d63f86ad132c63cef3",
+        "path": "shark/teeth_upper.png",
+        "sha256": "193b0723f561e8607667ef96ac52738777bdbba5c37d0b241b1443c996e8d858",
+        "bytes": 10734,
         "size": [
           512,
           512
@@ -108,29 +117,33 @@
     },
     "vampire": {
       "mouth_inner": {
-        "png": "vampire/mouth_inner.png",
+        "path": "vampire/mouth_inner.png",
         "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "bytes": 28723,
         "size": [
           512,
           512
         ]
       },
       "tongue": {
-        "png": "vampire/tongue.png",
+        "path": "vampire/tongue.png",
         "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "bytes": 26573,
         "size": [
           512,
           512
         ]
       },
       "teeth_upper": {
-        "png": "vampire/teeth_upper.png",
-        "sha256": "379a31dc396117228ecc882993895ba961d9735df2914b90c4803df9ff599847",
+        "path": "vampire/teeth_upper.png",
+        "sha256": "e224d0c5324bb2e117c90ae7c5b634285962714b97309fcdf60ca5df042dba60",
+        "bytes": 7957,
         "size": [
           512,
           512
         ]
       }
     }
-  }
+  },
+  "notes": "Painterly anime mouth interiors v2 (slim upper teeth rim, ~48% reduced tooth exposure)"
 }
