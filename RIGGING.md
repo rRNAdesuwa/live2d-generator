@@ -109,12 +109,20 @@
 
 `ParamPupilSmall` 用连续关键形从 `0`（原大小）到 `1`（缩小端点）。独立瞳孔绕自身中心缩放，并继承虹膜的注视和头部转向。只有组合眼珠时，先测量瞳孔中心、瞳孔边缘与外围虹膜，在加密的局部网格内缩核心，平滑过渡到固定的虹膜外圈。以最小形状检查网格单调、无翻面、虹膜外缘稳定，保留角色异色瞳和高光的合理位置。分别验收两眼，含注视极限、眨眼和切回普通眼。标准 `ParamEyeBallForm` 可另做整颗眼球大小。 [Cubism 标准参数](https://docs.live2d.com/en/cubism-editor-manual/standard-parameter-list/)
 
-## 6. 自然闭嘴与通用张嘴的交接
+## 6. 官方标准同色皮肤上下唇与手绘口腔（v2 默认方案）
 
-1. `ParamMouthOpenY=0` 用角色自己的闭嘴线和带皮肤的闭嘴层，`ParamMouthForm` 控制嘴角、宽度与角色闭嘴微表情。用嘴角、唇中心及张口上下边对齐通用嘴组，把两套嘴挂在同一个面部嘴变形器。按通用库的口腔 → 舌 → 上牙 → 下唇线 → 上唇线排列。牙舌使用口腔开口剪贴。通用组保留透明外缘及各嘴型原有的露牙量。
-2. 闭合时把通用组缩回同角色皮肤下面。用诊断帧将收纳状态的通用组设为不透明，确认皮肤和层序确实遮住它。开启时在两组轮廓对齐的位置交接，闭嘴线退场，口腔和唇线才接管，再由窄口连续过渡到中口和宽口。为交接前、交接处和交接后写关键形，检查颜色跳变、双唇线和露底。扫过开口轴，同时验证 `ParamMouthForm` 的两端和默认嘴型。
-3. 只改嘴型的表情写 `ParamMouthForm`。导出 `.model3.json` 的 `LipSync` 组指向 `ParamMouthOpenY`，由选定的口型动作、面捕或音量驱动，静音时回 `0`。测一次从静音到说话再回静音，检查转头及微笑叠加时是否有第二张嘴。 [表情与唇同步](https://docs.live2d.com/en/cubism-editor-manual/facial-expression-system/) · [SDK 唇同步](https://docs.live2d.com/en/cubism-sdk-manual/lipsync/)
-4. 固定身体和机位，每次保持同一嘴型，让头从左经过正面转到右，再检查俯仰与四角。对闭嘴、小口、中口、大口各自以同开度的正面为基准。在真实渲染中跟踪可见嘴角、唇中心和口腔，相对鼻底、下颌及唇边的面皮比较位移和近远侧宽度。左右两侧须看得出透视互换，俯仰及斜转时唇线与口腔共同贴在下脸上。最后连续播放一段转头途中张口、说话再回闭的动作，并同时展示鼻、嘴和下颌。嘴组有正确父级但开口仍像正面图随头平移，或闭嘴能跟随而张口滑动时，回查口部 XY 变形器对各组可见网格的作用，再复验原来的嘴型和收纳。
+默认采用 Live2D Cubism 官方教程的**「同色皮肤上下嘴唇闭合 + 剪贴蒙版口腔」**路线（入口 `tools/bind_mouth_v2.py`，素材库 `assets/library/mouths/art_v2/`，手绘笔触感日系口腔内件含 `normal / canine / shark / vampire` 四种牙型），彻底替代旧的“0.05 透明度突变切闭嘴层”方案：
+
+1. **角色同色皮肤上下嘴唇抽离与层级（从底到顶严格恒定绘制顺序）**：
+   - 工具直接以当前角色已通过的 SeeThrough `face.png` 与 `mouth.png` 为源，采样嘴周真实肤色梯度与角色唇色，按 G 笔压感笔触（嘴角顿笔、中央轻盈收细）与水彩下唇晕/微高光在高分辨率空间抽离出带大半径羽化皮肤片的 `MouthV2_lip_lower` 与 `MouthV2_lip_upper`；
+   - 绘制顺序严格置于 `Native_face` 之上、`Native_hair_front` 之下：`MouthV2_inner`（手绘暖珊瑚红口腔，作剪贴蒙版）→ `MouthV2_tongue`（手绘水彩蜜桃舌，剪贴至 `MouthV2_inner`）→ `MouthV2_teeth_upper`（手绘象牙白上牙，剪贴至 `MouthV2_inner`）→ `MouthV2_lip_lower`（剪贴至 `Native_face` 防大角度转头溢出下颌）→ `MouthV2_lip_upper`（剪贴至 `Native_face`）；原 `Native_mouth` 及旧通用嘴件隐藏（`opacity=0`）。
+   - 全部 5 个嘴部 ArtMesh 挂在 `Native_mouth` 原有的原生头部嘴变形器下，随 `ParamAngleX/Y/Z` 自动立体转向。
+2. **连续无跳变开合（全程 `opacity = 1.0`）**：
+   - 在 `ParamMouthOpenY ∈ [0.0, 0.35, 1.0]` × `ParamMouthForm ∈ [-1.0, 0.0, +1.0]` 写入 3×3 连续网格关键形，全程保持 `opacity = 1.0` 与恒定绘制顺序，**禁止使用 0.05 透明度开关突变**；
+   - `ParamMouthOpenY = 0` 时，`MouthV2_lip_upper` 下缘与 `MouthV2_lip_lower` 上缘精准重合在闭嘴弧线上，羽化皮肤片无缝融进 `Native_face`，同时 `MouthV2_inner` 纵向压扁收拢在唇线背后，确保闭嘴 0 露口腔、0 色差接缝；`ParamMouthForm` 在闭嘴、微张与大口全行程驱动委屈抿嘴 / 小 O 口 / 自然口型 / 元气 D 字甜笑。
+3. **运行接口与转头实播复核**：
+   - 直接运行 `& $taskPython -B tools/bind_mouth_v2.py --source <CMO3> --face <face.png> --mouth <mouth.png> --output <新目录> --kind <normal|canine|shark|vampire>`，自动完成原生导入、剪贴蒙版、3×3 写键、导出 `.moc3` 并生成官方 Web SDK 15 帧验收对照图（3×3 口型矩阵 + 左右/上下转头闭嘴与大笑）。
+   - 导出 `.model3.json` 的 `LipSync` 组指向 `ParamMouthOpenY`。固定机位复核正面 3×3 全部口型及 `ParamAngleX = ±30`、`ParamAngleY = ±20` 下的闭嘴与开口状态，确认零皮肤色差、零口腔渗漏、零下颌外溢且唇组随脸 3D 跟随自然。 [表情与唇同步](https://docs.live2d.com/en/cubism-editor-manual/facial-expression-system/) · [SDK 唇同步](https://docs.live2d.com/en/cubism-sdk-manual/lipsync/) · [官方嘴部制作教程](https://docs.live2d.com/en/cubism-editor-tutorials/mouth/)
 
 ## 7. 摆手、挥手、摊手等姿势
 

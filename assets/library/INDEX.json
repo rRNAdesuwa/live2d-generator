@@ -3,6 +3,31 @@
   "status": "active",
   "assets": [
     {
+      "id": "mouth-art-v2",
+      "label": "手绘笔触通用口腔内件 v2（配同色皮肤上下嘴唇）",
+      "path": "mouths/art_v2",
+      "types": [
+        "normal",
+        "canine",
+        "shark",
+        "vampire"
+      ],
+      "canvas": [
+        512,
+        512
+      ],
+      "architecture": "official_cubism_skinned_lips_painterly",
+      "stack_bottom_to_top": [
+        "mouth_inner",
+        "tongue",
+        "teeth_upper",
+        "lip_lower_skin",
+        "lip_upper_skin"
+      ],
+      "usage": "Project-authored original painterly anime Live2D mouth interior artwork (v2). Paired with character-native skinned upper/lower lips extracted from each character's own face.png + mouth.png via tools/bind_mouth_v2.py. Recommended default for all new models.",
+      "source_manifest": "mouths/art_v2/manifest.json"
+    },
+    {
       "id": "mouth-art-v1",
       "path": "mouths/art_v1",
       "types": [

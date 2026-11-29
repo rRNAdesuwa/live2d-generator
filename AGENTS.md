@@ -61,7 +61,7 @@ DSH 必须实时监督自己的任务，方法见 TOOL 第 5.1 节。必须用�
 1. **单会话直跑标准工具**：优先直接调用 `TOOL.md` 列出的现成工具（`psd_workflow.py`、`hf_gradio_stage.py`、`prepare_native_autoface.py`、`bind_front_hair_turn.py`、`cubism_native_export.py`、`cubism_sdk_probe.py`），禁止为环境预检、工具链验证或常规阶段派发子代理，禁止手写几十个一次性 `_probe_*.py` 试探脚本。
 2. **批量合并与拼图审图**：同阶段多项只读检查合并为单条脚本输出精简 JSON；同阶段多张原帧用 `tools/build_review_sheet.py` 拼成 1–2 张带编号对照图后一次查看，禁止逐张读取数十张原图撑爆上下文。
 3. **禁止高频空转轮询**：HF 生图/拆层与 Cubism 导出直接同步执行或由单一监测脚本内部等待完成后返回，禁止模型高频反复调用 `job_output` / `wait_agent`。
-4. **按规直断，禁止长篇假设推演**：文档已定规则（Qwen 上限 2 次、戴帽角色保留原帽并在默认拆层裁帽时走 `tools/refine_head_hat.py` 头框补拆、前发用紧密包围盒与 `bind_front_hair_turn.py`）直接执行；命令报错直接读取原始 traceback 修复对应行，不做大段发散性头脑风暴。
+4. **按规直断，禁止长篇假设推演**：文档已定规则（Qwen 上限 2 次、戴帽角色保留原帽并在默认拆层裁帽时走 `tools/refine_head_hat.py` 头框补拆、前发用紧密包围盒与 `bind_front_hair_turn.py`、眨眼与 Z 轴用 `bind_eyelids_gpt.py`、嘴部用官方同色皮肤上下唇 `bind_mouth_v2.py`）直接执行；命令报错直接读取原始 traceback 修复对应行，不做大段发散性头脑风暴。
 
 ## 路线与边界
 

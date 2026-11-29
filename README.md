@@ -30,7 +30,7 @@ $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -m pip install -r config/requirements-client.txt
 ```
 
-通用嘴组（`mouths/art_v1`、`mouths/rig_v10`）与表情贴图（`expressions/`）已直接随本仓库发布（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)），clone 后即可直接使用，无需额外下载素材包。
+通用嘴组（手绘笔触新版 `mouths/art_v2`、兼容旧版 `mouths/art_v1`、`mouths/rig_v10`）与表情贴图（`expressions/`）已直接随本仓库发布（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)），clone 后即可直接使用，无需额外下载素材包。嘴部默认采用 Live2D 官方教程的**同色皮肤上下嘴唇闭合 + 手绘口腔蒙版**方案（[tools/bind_mouth_v2.py](tools/bind_mouth_v2.py)），从角色自身拆出的 `face.png` + `mouth.png` 抽离带皮肤羽化外缘的上下唇，无 0.05 突变与肤色接缝。
 
 ---
 

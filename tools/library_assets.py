@@ -13,6 +13,24 @@ def read_index():
     return json.loads((LIBRARY/'INDEX.json').read_text(encoding='utf-8'))
 
 
+def mouth_v2(kind):
+    index = read_index()
+    art = next(a for a in index['assets'] if a['id'] == 'mouth-art-v2')
+    manifest_path = LIBRARY / art['source_manifest']
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if kind not in manifest['kinds']:
+        raise ValueError(f'Unknown v2 mouth kind: {kind}')
+    folder = LIBRARY / art['path']
+    parts = []
+    for slot in ('mouth_inner', 'tongue', 'teeth_upper'):
+        entry = manifest['kinds'][kind][slot]
+        path = folder / entry['png']
+        parts.append({'slot': slot, 'png': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    return {'asset_id': 'mouth-art-v2', 'kind': kind, 'architecture': manifest['architecture'],
+            'parts_bottom_to_top': parts, 'library_root': str(LIBRARY),
+            'source_kind': 'prepared_generic_asset', 'usage': art['usage'], 'generates_images': False}
+
+
 def mouth(kind, yaw, pitch, state):
     index = read_index()
     art = next(a for a in index['assets'] if a['id'] == 'mouth-art-v1')
@@ -59,6 +77,8 @@ if __name__ == '__main__':
     p.add_argument('--yaw', type=int, choices=[-30, 0, 30], default=0)
     p.add_argument('--pitch', type=int, choices=[-20, 0, 20], default=0)
     p.add_argument('--state', choices=['small', 'medium', 'wide'], default='wide')
+    p2 = sub.add_parser('mouth-v2')
+    p2.add_argument('--kind', choices=['normal', 'canine', 'shark', 'vampire'], required=True)
     p = sub.add_parser('expression')
     p.add_argument('--asset', required=True, help='Expression asset ID from the central index')
     p.add_argument('--yaw', type=int, choices=[-30, 0, 30], default=0)
@@ -69,6 +89,8 @@ if __name__ == '__main__':
             result = read_index()
         elif args.command == 'mouth':
             result = mouth(args.kind, args.yaw, args.pitch, args.state)
+        elif args.command == 'mouth-v2':
+            result = mouth_v2(args.kind)
         else:
             result = expression(args.asset, args.yaw, args.pitch)
     except ValueError as error:

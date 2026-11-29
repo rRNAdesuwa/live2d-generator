@@ -20,7 +20,7 @@ TOOL_SEEDS = '''frozen_docs psd_workflow project_stage run_seethrough hf_gradio_
 cubism_doc_api cubism_authoring_ops cubism_native_hierarchy cubism_native_autoface_ops
 cubism_native_body_ops cubism_live_editor_ops cubism_live_editor_api cubism_bootstrap
 cubism_compact_mesh cubism_physics_import cubism_native_export cubism_model_capabilities
-library_assets build_review_sheet bind_front_hair_turn bind_eyelids_gpt
+library_assets build_review_sheet bind_front_hair_turn bind_eyelids_gpt bind_mouth_v2 mouth_v2_artwork refine_head_hat
 record_qwen_visual_review prepare_variant_review
 subdivide_part_structural subdivide_native_part ds_trial_io
 dsh_editor_client update_qwen_plan cubism_sdk_probe run_web_preview_check native_rig_attachments prepare_native_autoface'''.split()
@@ -111,7 +111,7 @@ def prepare(name, source):
     index = json.loads((ROOT/'assets/library/INDEX.json').read_text(encoding='utf-8'))
     # Preserve the complete central index and scopes, but physically expose only unbound art.
     shutil.copyfile(ROOT/'assets/library/INDEX.json', task/'assets/library/INDEX.json')
-    allowed = {'mouth-art-v1', 'spiral-eye-v1', 'cheek-blush-v1', 'face-shadow-v1'}
+    allowed = {'mouth-art-v2', 'mouth-art-v1', 'spiral-eye-v1', 'cheek-blush-v1', 'face-shadow-v1'}
     for asset in index['assets']:
         if asset['id'] in allowed:
             shutil.copytree(ROOT/'assets/library'/asset['path'], task/'assets/library'/asset['path'])

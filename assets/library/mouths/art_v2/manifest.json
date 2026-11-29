@@ -1,0 +1,136 @@
+{
+  "schema": "live2d-mouth-art/2",
+  "status": "active",
+  "canvas": [
+    512,
+    512
+  ],
+  "canonical_center": [
+    256.0,
+    256.0
+  ],
+  "canonical_half_width": 128.0,
+  "architecture": "official_cubism_skinned_lips_painterly",
+  "stack_bottom_to_top": [
+    "mouth_inner",
+    "tongue",
+    "teeth_upper",
+    "lip_lower_skin",
+    "lip_upper_skin"
+  ],
+  "cubism_clipping": {
+    "tongue": [
+      "mouth_inner"
+    ],
+    "teeth_upper": [
+      "mouth_inner"
+    ]
+  },
+  "usage": "Project-authored original painterly anime Live2D mouth interior artwork (v2). Paired with character-native skinned upper/lower lips extracted from each character's own face.png + mouth.png.",
+  "kinds": {
+    "normal": {
+      "mouth_inner": {
+        "png": "normal/mouth_inner.png",
+        "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "tongue": {
+        "png": "normal/tongue.png",
+        "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "teeth_upper": {
+        "png": "normal/teeth_upper.png",
+        "sha256": "69ea54ee4a2f0243e588816eea8e08046d203c65274e8ea6fe603ac53b267a3d",
+        "size": [
+          512,
+          512
+        ]
+      }
+    },
+    "canine": {
+      "mouth_inner": {
+        "png": "canine/mouth_inner.png",
+        "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "tongue": {
+        "png": "canine/tongue.png",
+        "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "teeth_upper": {
+        "png": "canine/teeth_upper.png",
+        "sha256": "f6b2a5ffdc0f9bfa5e968a87e23d49eca8ddf62c8f79b7731625ad08d2df3c8a",
+        "size": [
+          512,
+          512
+        ]
+      }
+    },
+    "shark": {
+      "mouth_inner": {
+        "png": "shark/mouth_inner.png",
+        "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "tongue": {
+        "png": "shark/tongue.png",
+        "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "teeth_upper": {
+        "png": "shark/teeth_upper.png",
+        "sha256": "4258222149175fa240ce6f4a50a0f7f37f2e0529527724d63f86ad132c63cef3",
+        "size": [
+          512,
+          512
+        ]
+      }
+    },
+    "vampire": {
+      "mouth_inner": {
+        "png": "vampire/mouth_inner.png",
+        "sha256": "c34213337763419d66209905ee756624041212c5623b7250a76473c55e394eb0",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "tongue": {
+        "png": "vampire/tongue.png",
+        "sha256": "56b657f89446c7c6210537a39ee85ff064007b2b8d3a190826d2cd06afab263a",
+        "size": [
+          512,
+          512
+        ]
+      },
+      "teeth_upper": {
+        "png": "vampire/teeth_upper.png",
+        "sha256": "379a31dc396117228ecc882993895ba961d9735df2914b90c4803df9ff599847",
+        "size": [
+          512,
+          512
+        ]
+      }
+    }
+  }
+}

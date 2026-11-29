@@ -227,6 +227,7 @@ parameters读取真实min/max再设置运行值，不创建关键形；角度和
 - 官方 SDK `geometry_pose_*.json` 为 Cubism unit 坐标，换算画布像素统一为 `x = origin[0] + u * ppu`，`y = origin[1] - v * ppu`（`origin_pixels` 与 `pixels_per_unit` 读同目录 `native_settings.json`）。
 - 四角复核通过后，优先直接调用 `tools/bind_front_hair_turn.py --source <四角后CMO3> --runtime <同版.model3.json> --output <新目录>` 建立前发与后发各自的紧密包围盒转向并自动输出验证拼图与覆盖指标；禁止把前发和后发塞进同一个 `[0,0,1,1]` 全画布 Warp 或对前发套用平面 `rotate3d`。
 - 眨眼与头部 Z 轴倾角优先直接调用 `tools/bind_eyelids_gpt.py --source <CMO3> --output <新目录>`：基于眼白与睫毛真实纹理自动划密网格（32×24），上下眼眶在开口向上浅弧（∪）上重合且保留粗眼线厚度（≥85%），闭眼时同步隐藏眼白与虹膜，并自动核查/修复所有旋转变形器使其最外侧键位覆盖参数完整 `[minValue, maxValue]`（杜绝拉大 `ParamAngleZ` 超过子区间后头部消失）。
+- 嘴部默认调用 `tools/bind_mouth_v2.py --source <CMO3> --face <face.png> --mouth <mouth.png> --output <新目录> --kind <normal|canine|shark|vampire>`：按官方 Live2D Cubism 教程实现**角色同色皮肤上下嘴唇闭合 + 手绘笔触口腔内件（`assets/library/mouths/art_v2/`）+ 剪贴蒙版**，全程 `opacity=1.0` 连续 3×3 变形并自动跑官方 Web SDK 15 帧实拍验证图（3×3 口型 + 大角度转头闭嘴/开口）。
 
 ### 5.1 空对话绑定测试的文件接口
 
@@ -274,7 +275,8 @@ DSH 从首次提交长操作起，必须使用可复用的项目监测脚本保�
 
 | ID | 位置 | 用途 |
 |---|---|---|
-| mouth-art-v1 | mouths/art_v1 | 平牙、犬牙、鲨鱼齿、吸血鬼牙各9方向；SVG及分层PNG，small/medium/wide、元音和微表情 |
+| mouth-art-v2 | mouths/art_v2 | **默认推荐**：手绘笔触感日系口腔内件（normal/canine/shark/vampire 四类口腔、舌头、上牙），配合 `tools/bind_mouth_v2.py` 从角色自身 `face.png` + `mouth.png` 抽离的同色皮肤上下嘴唇实现官方标准闭合 |
+| mouth-art-v1 | mouths/art_v1 | 旧版通用嘴型（平牙、犬牙、鲨鱼齿、吸血鬼牙各9方向；保留兼容旧脚本） |
 | mouth-rig-v10 | mouths/rig_v10 | 四类现有九方向CMO3、源PSD、最终SDK |
 | mouth-source-psd-9views | mouths/source_psd_9views | 36份五层方向源PSD |
 | mouth-front-template-v9 | mouths/front_template_v9 | 重建时所需旧正面模板，不是当前显示入口 |
