@@ -6,15 +6,17 @@
 
 Windows x64 源码工程。输入一张角色参考图，默认用 **Qwen Image 2.1** 生成一张同角色正面全身立绘，再用 **SeeThrough** 原生拆出透明 RGBA 图层和深度图、封装分层 PSD，随后在 **Live2D Cubism Editor 5.3.04** 中完成原生绑定、导出 `.cmo3` / `.moc3` / `.model3.json` 并在官方 Web SDK 实播验收。
 
-Qwen 生图与 SeeThrough 拆层均支持**纯本机部署（不需要 Hugging Face）**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
+Qwen 生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
 
 **核心取材边界：**
-- **有帽子的角色不做帽子**：参考角色若戴有草帽、贝雷帽、礼帽、尖帽、鸭舌帽、兜帽等，生成正面立绘时一律去掉帽子，按原发色与发型补全完整自然发顶（发卡、小丝带、兽耳、角饰保留），避免 SeeThrough 丢 `headwear` 层或遮挡返工。
-- **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。
+- **有帽子的角色不做帽子**：饿啊！正在修复这个问题。因为seethough似乎没法拆分出头饰图层，所以暂时做不出帽子。！？区区？！参考角色若戴有草帽、贝雷帽、礼帽、尖帽、鸭舌帽、兜帽等，生成正面立绘时一律去掉帽子，按原发色与发型补全完整自然发顶（发卡、小丝带、兽耳、角饰保留），避免 SeeThrough 丢 `headwear` 层或遮挡返工。
+- **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。（傻逼大肥鱼为了一顶帽子返工19次烧了我37min的额度真屋檐了）
 
 ---
 
 ## 一、基础客户端环境（本机与云端方案均需执行）
+
+偷懒可以直接让agent先帮忙搞一个，正式运行要换会话。
 
 先准备 Git、NVIDIA 驱动（本机推理需要）和 Windows 64 位 [Python 3.12](https://www.python.org/downloads/release/python-31210/)。在项目根目录打开 PowerShell：
 
@@ -28,7 +30,7 @@ $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -m pip install -r config/requirements-client.txt
 ```
 
-需要通用嘴组、表情或角色专用模板时，将配套素材包 `*-project-assets.zip` 解压合并到项目根目录（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)，公开转发前须核对对应素材授权）。
+需要通用嘴组、表情或角色专用模板时，将配套素材包 `*-project-assets.zip` 解压合并到项目根目录（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)）。
 
 ---
 
@@ -202,7 +204,9 @@ hf spaces settings "$account/live2d-seethrough" --hardware l40sx1 --sleep-time 9
 
 ## 五、Live2D Cubism 绑定与官方 SDK 播放环境
 
-安装官方 **Live2D Cubism Editor 5.3.04 for Windows** 并完成授权（默认路径 `C:\Program Files\Live2D Cubism 5.3\app`，也支持放入 `.local/cache/cubism-5.3.04/app`）。适配器会校验 `lib/Live2D_Cubism.jar` 的 SHA-256 为 `c9bb3e9960bf49908a531b7010421c393a8dd5f9376745eb6fdb273f41a1cf5d`。
+安装官方 **Live2D Cubism Editor 5.3 for Windows** 并完成授权（默认路径 `C:\Program Files\Live2D Cubism 5.3\app`，也支持放入 `.local/cache/cubism-5.3.04/app`）。适配器会校验 `lib/Live2D_Cubism.jar` 的 SHA-256 为 `c9bb3e9960bf49908a531b7010421c393a8dd5f9376745eb6fdb273f41a1cf5d`。
+
+由于免费pro试用仅42天，建议毕其功于一役，虽然想不到一般人做一大堆live2D是用来干啥。
 
 ```powershell
 $taskPython = '.\.local\see-through-env\Scripts\python.exe'
@@ -252,3 +256,5 @@ $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 | 打包校验发布 ZIP | `py -3.12 -B tools/package_project_release.py --version YYYY.MM.DD` 或 `--verify <zip>`。 |
 
 第三方软件、模型权重与原始角色的授权及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。个人输入图、工程文件、凭据与本机日志默认已被 `.gitignore` 排除，请自行妥善保管。
+
+其实gpt比肥鱼干的好多了，但是不是所有人都有gpt。国模，隐忍，，，
