@@ -6,6 +6,7 @@
 |---|---|---|---|---|
 | Qwen Image 2.1 生图 | [打开 Qwen Space](https://huggingface.co/spaces/rrnadesu/live2d-qwen-zerogpu) | `/generate` | 28 步，种子 42，CFG 1，Euler/simple | 一张 PNG、推理回执 |
 | SeeThrough 原生拆层 | [打开 SeeThrough Space](https://huggingface.co/spaces/rrnadesu/live2d-seethrough-zerogpu) | `/split` | 分辨率 1280，30 步，种子 42 | 原生图层 ZIP、预览、执行回执 |
+| SeeThrough 帽子/大头饰补拆 | [打开 SeeThrough Space](https://huggingface.co/spaces/rrnadesu/live2d-seethrough-zerogpu) | `/refine_head` | 自定义 `crop_xyxy` + `headwear_prompt`，分辨率 1280，30 步 | 对齐 1280 画布的头组与深度图 ZIP、执行回执 |
 
 **从网页使用。** 在 Qwen 的 App 页上传参考图，填写提示词，点击「生成 PNG」，下载结果。项目正式制作时，先按 LAYER 和 TOOL 审核这张正面立绘。打开 SeeThrough 的 App 页，上传刚下载的原始 PNG，点击「拆分图层」，下载 ZIP。手头已有合适的 PNG 时可以直接使用 SeeThrough。
 
@@ -51,7 +52,7 @@ ZIP 内的 `qwen/<部件>.png` 与 `qwen/<部件>_depth.png` 成对，`qwen/info
 | 服务 | 应用根地址 | 命名接口与参数顺序 |
 |---|---|---|
 | Qwen | `https://rrnadesu-live2d-qwen-zerogpu.hf.space` | `/generate(reference, prompt, steps, seed, guide)`，其中 `guide` 可传 `null`。返回 PNG 文件和 JSON 回执 |
-| SeeThrough | `https://rrnadesu-live2d-seethrough-zerogpu.hf.space` | `/split(image, resolution, steps, seed)`。返回 ZIP 文件、缩略图列表及 JSON 回执 |
+| SeeThrough | `https://rrnadesu-live2d-seethrough-zerogpu.hf.space` | `/split(image, resolution, steps, seed)`；`/refine_head(image, crop_xyxy, headwear_prompt, resolution, steps, seed)`（帽子/大头饰头框补拆并附带深度图）。均返回 ZIP 文件、缩略图列表及 JSON 回执 |
 
 两个 Space 都提供无 GPU 的 `/model_info()`。按应用根地址访问 `GET /gradio_api/info` 可以读取在线参数定义。私有请求带 `Authorization: Bearer <HF_TOKEN>`。本地客户端上传文件至 `POST /gradio_api/upload`，向 `POST /gradio_api/call/<接口名>` 提交 `{"data":[...]}`，再从 `GET /gradio_api/call/<接口名>/<event_id>` 等待结果并下载。网页中的「Use via API」也可查看调用示例。[HF Spaces API](https://huggingface.co/docs/hub/spaces-api-endpoints)
 

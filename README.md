@@ -9,7 +9,7 @@ Windows x64 源码工程。输入一张角色参考图，默认用 **Qwen Image 
 Qwen 生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
 
 **核心取材边界：**
-- **有帽子的角色不做帽子**：饿啊！正在修复这个问题。因为seethough似乎没法拆分出头饰图层，所以暂时做不出帽子。！？区区？！参考角色若戴有草帽、贝雷帽、礼帽、尖帽、鸭舌帽、兜帽等，生成正面立绘时一律去掉帽子，按原发色与发型补全完整自然发顶（发卡、小丝带、兽耳、角饰保留），避免 SeeThrough 丢 `headwear` 层或遮挡返工。
+- **已支持戴帽子角色（自定义头框 + Prompt 补拆，不再需要删帽子）**：SeeThrough 默认整图拆层的 `src_head.png` 只按头部外扩 20%，大帽檐/尖顶帽会被裁掉导致 `headwear` 为空；现在正面立绘完整保留原帽，遇到默认拆层裁帽时直接用 [tools/refine_head_hat.py](tools/refine_head_hat.py)（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义头框 `crop_xyxy` + `headwear_prompt` 补跑 Group 1，宽檐/深帽再按原生深度拆为 `hat_front`（压前发前）与 `hat_lining`（压后发后），**严禁为帽子反复刷 Qwen**。
 - **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。（傻逼大肥鱼为了一顶帽子返工19次烧了我37min的额度真屋檐了）
 
 ---
@@ -30,7 +30,7 @@ $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -m pip install -r config/requirements-client.txt
 ```
 
-需要通用嘴组、表情或角色专用模板时，将配套素材包 `*-project-assets.zip` 解压合并到项目根目录（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)）。
+通用嘴组（`mouths/art_v1`、`mouths/rig_v10`）与表情贴图（`expressions/`）已直接随本仓库发布（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)），clone 后即可直接使用，无需额外下载素材包。
 
 ---
 

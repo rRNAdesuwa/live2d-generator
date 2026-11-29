@@ -170,6 +170,12 @@ def validate_result(path, endpoint, receipt, request):
         raise ValueError("SeeThrough input or ZIP SHA-256 mismatch")
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
+        if endpoint == "refine_head":
+            if (archive.testzip() or "qwen/headwear.png" not in names or "execution-receipt.json" not in names):
+                raise ValueError("Incomplete refine_head ZIP or failed CRC")
+            if json.loads(archive.read("execution-receipt.json"))["job_id"] != receipt["job_id"]:
+                raise ValueError("ZIP execution receipt belongs to a different job")
+            return
         depths = [name for name in names if name.startswith("qwen/") and name.endswith("_depth.png") and name.count("/") == 1]
         if (not depths or len(depths) != receipt["layer_depth_pairs"] or archive.testzip()
                 or any(name.removesuffix("_depth.png") + ".png" not in names for name in depths)
@@ -182,6 +188,7 @@ def validate_result(path, endpoint, receipt, request):
 def run(session, options):
     endpoint = options.command
     generating = endpoint == "generate"
+    refining = endpoint == "refine_head"
     base = space_url("qwen" if generating else "seethrough") + "/gradio_api"
     source = options.reference if generating else options.input
     check_image(source, png=not generating)
@@ -194,6 +201,8 @@ def run(session, options):
         if options.guide:
             check_image(options.guide)
         request.update(prompt=prompt, guide_sha256=digest(options.guide) if options.guide else None)
+    elif refining:
+        request.update(crop_xyxy=options.crop, headwear_prompt=options.headwear_prompt or "", resolution=options.resolution)
     else:
         request["resolution"] = options.resolution
     output = options.output.resolve()
@@ -217,8 +226,12 @@ def run(session, options):
             raise ValueError(f"Previous inference failed. Use --retry for a new GPU request. {state['error']}")
         if not state or state.get("error"):
             source_file = upload(session, base, source)
-            data = ([source_file, prompt, options.steps, options.seed, upload(session, base, options.guide) if options.guide else None]
-                    if generating else [source_file, options.resolution, options.steps, options.seed])
+            if generating:
+                data = [source_file, prompt, options.steps, options.seed, upload(session, base, options.guide) if options.guide else None]
+            elif refining:
+                data = [source_file, options.crop, options.headwear_prompt or "", options.resolution, options.steps, options.seed]
+            else:
+                data = [source_file, options.resolution, options.steps, options.seed]
             state = {"request": request, "event_id": submit(session, base, endpoint, data)}
             save_json(state_path, state)
         print("HF event", state["event_id"], flush=True)
@@ -260,7 +273,12 @@ def main():
     split = commands.add_parser("split", help="Split one PNG into a native ZIP")
     split.add_argument("--input", type=Path, required=True)
     split.add_argument("--resolution", type=int, choices=(512, 768, 1024, 1280), default=1280)
-    for command, steps in ((generate, 28), (split, 30)):
+    refine_head = commands.add_parser("refine_head", help="Run Group 1 head/hat split with custom crop_xyxy and headwear_prompt")
+    refine_head.add_argument("--input", type=Path, required=True)
+    refine_head.add_argument("--crop", required=True, help="Explicit head+hat crop box 'x0,y0,x1,y1' in original PNG coordinates")
+    refine_head.add_argument("--headwear-prompt", default="", help="Optional English headwear conditioning starting with 'headwear, '")
+    refine_head.add_argument("--resolution", type=int, choices=(512, 768, 1024, 1280), default=1280)
+    for command, steps in ((generate, 28), (split, 30), (refine_head, 30)):
         command.add_argument("--steps", type=int, default=steps, metavar="1..50")
         command.add_argument("--seed", type=int, default=42)
         command.add_argument("--output", type=Path, required=True)

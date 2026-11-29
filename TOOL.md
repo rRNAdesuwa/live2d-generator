@@ -73,6 +73,7 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 - **Hugging Face ZeroGPU 直连入口**：图像生成与拆分走 HF 时，设置 `$env:LIVE2D_HF_BACKEND = 'zerogpu'` 后可直接运行项目 `01_generate_base.py` / `03_split.py`（自动路由到两个私有 Gradio ZeroGPU Space），或直接运行：
   - `& $taskPython -B tools/hf_gradio_stage.py base --project '<项目目录>'`
   - `& $taskPython -B tools/hf_gradio_stage.py split --project '<项目目录>'`
+  - 帽子/大头饰默认拆层被裁切时，运行 `& $taskPython -B tools/refine_head_hat.py --input '<通过的qwen.png>' --output '<项目.../head_refine/hat_01>' --crop 'x0,y0,x1,y1' --headwear-prompt 'headwear, <英文帽型描述>' --backend hf --split-lining`（走 SeeThrough Space 的 `/refine_head` 端点；本机 GPU 则用 `--backend local`，默认 `--infer-resolution 768` 防 16GB 显存溢出、输出仍精确仿射对齐 1280 全身画布）。
   禁止在已知使用 HF ZeroGPU 时再手写 `_diag_hf.py` 探测 ComfyUI Docker 接口或另写 `01_generate_base_hf.py`。
 - 本机 ComfyUI 启动前先检查已有服务；健康同项目服务复用。启动入口：scripts/start-local-services.ps1 -Service Comfy -ComfyPython '<上面的Python绝对路径>' -ComfySource '<上面的源码绝对路径>'，先加-CheckOnly检查。代理可使用可用PowerShell运行时；不要要求用户安装pwsh或更改执行策略。
 - 默认28步、cfg=1、euler/simple、seed42。按prompt_id查/history和history.outputs，不用文件名前缀、mtime或通配符收图；未知提交先查原请求，不重复提交。
