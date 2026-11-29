@@ -1,128 +1,254 @@
 # 单图到 Live2D 生成器
 
-Windows x64 源码发布包。默认用 Qwen Image 2.1 生成一张同角色正面全身立绘，再用 SeeThrough 拆出原生 RGBA 图层和深度图，整理为分层 PSD。绑定阶段可生成可编辑的 Cubism 工程 `.cmo3`，导出运行模型 `.moc3`、`.model3.json` 和纹理。Qwen 和 SeeThrough 可分别选择本机或 Hugging Face GPU。
+> **文档分工（人机隔离）**
+> - **本文件 `README.md` 及 `deploy/`、`docs/` 仅供人类用户阅读**，用于了解环境安装、本机/Hugging Face 部署和上手步骤。
+> - **AI Agent（如 DSH / Codex / Antigravity）不读 `README.md`**，只按当前任务最小化读取冻结规范：[AGENTS.md](AGENTS.md)（总入口）、[TOOL.md](TOOL.md)（工具接口）、[LAYER.md](LAYER.md)（生图/拆层/PSD）、[RIGGING.md](RIGGING.md)（Cubism 绑定与实播）。
 
-**角色取材边界：**
-- **有帽子的角色不做帽子。** 若参考角色戴有帽子（草帽、贝雷帽、礼帽、尖帽、鸭舌帽、兜帽等），生成正面立绘时一律去掉帽子，按角色原有发色与发型完整画出自然发顶；发卡、小丝带、兽耳或角饰仍按原设计保留。避免 SeeThrough 对帽子遮挡或 `headwear` 丢层导致无效返工。
-- **单正面项目不得调用 3 次及以上 Qwen。** 每个项目最多调用 2 次 Qwen（首图 `a01` + 至多 1 次定点返工 `a02`），脚本端同步硬拦截。
-- 使用私有 ZeroGPU Gradio Space 时，设置 `$env:LIVE2D_HF_BACKEND = 'zerogpu'` 后可直接运行项目 `01_generate_base.py` / `03_split.py`，或直接运行 `tools/hf_gradio_stage.py base|split --project <项目目录>`。
+Windows x64 源码工程。输入一张角色参考图，默认用 **Qwen Image 2.1** 生成一张同角色正面全身立绘，再用 **SeeThrough** 原生拆出透明 RGBA 图层和深度图、封装分层 PSD，随后在 **Live2D Cubism Editor 5.3.04** 中完成原生绑定、导出 `.cmo3` / `.moc3` / `.model3.json` 并在官方 Web SDK 实播验收。
 
-## 解压与第一次运行
+Qwen 生图与 SeeThrough 拆层均支持**纯本机部署（不需要 Hugging Face）**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
 
-发布目录提供程序包 `*-windows-x64.zip`、配套素材包 `*-project-assets.zip` 和整包校验文件 `SHA256SUMS.txt`。程序包含源码、PSD 写入器、阶段入口、模型版本锁、两套云端部署模板和操作手册。需要通用嘴组、表情或角色专用模板时，把对应版本的素材包解压到与程序包相同的位置。两者合并成一个项目目录。素材包保留索引中的使用范围和来源，部分素材仅有项目内使用记录，公开转发前需取得相应授权。[素材索引](assets/library/INDEX.json)
+**核心取材边界：**
+- **有帽子的角色不做帽子**：参考角色若戴有草帽、贝雷帽、礼帽、尖帽、鸭舌帽、兜帽等，生成正面立绘时一律去掉帽子，按原发色与发型补全完整自然发顶（发卡、小丝带、兽耳、角饰保留），避免 SeeThrough 丢 `headwear` 层或遮挡返工。
+- **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。
 
-以下命令在 PowerShell 运行，以 2026.11.21 版为例。先对照 `SHA256SUMS.txt` 核对下载文件。从发布目录解压后进入项目根目录。
+---
+
+## 一、基础客户端环境（本机与云端方案均需执行）
+
+先准备 Git、NVIDIA 驱动（本机推理需要）和 Windows 64 位 [Python 3.12](https://www.python.org/downloads/release/python-31210/)。在项目根目录打开 PowerShell：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -Path .\live2d-generator-2026.11.21-*.zip
-Expand-Archive -LiteralPath .\live2d-generator-2026.11.21-windows-x64.zip -DestinationPath .
-Expand-Archive -LiteralPath .\live2d-generator-2026.11.21-project-assets.zip -DestinationPath .
-Set-Location -LiteralPath .\live2d-generator-2026.11.21
-
+# 1. 校验四份冻结规范（应返回 "status": "frozen"）
 py -3.12 -B tools/frozen_docs.py
+
+# 2. 创建项目主环境（本机拆层与云端客户端共用此 venv）
 py -3.12 -m venv .local/see-through-env
 $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -m pip install -r config/requirements-client.txt
 ```
 
-冻结检查应返回 `"status": "frozen"`。Windows 64 位 Python 3.12 用于项目脚本，环境名 `see-through-env` 也是云端模式的本机客户端位置。需要检验 ZIP 内的每个文件时，可运行 `py -3.12 -B tools/package_project_release.py --verify '..\live2d-generator-2026.11.21-windows-x64.zip'`，素材包同理。[Python 3.12.10 官方安装程序](https://www.python.org/downloads/release/python-31210/)
+需要通用嘴组、表情或角色专用模板时，将配套素材包 `*-project-assets.zip` 解压合并到项目根目录（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)，公开转发前须核对对应素材授权）。
 
-## 需要另行下载的模型和软件
+---
 
-只安装实际执行阶段需要的组件。表中容量按十进制计算，仅含指定模型文件。Git 和 NVIDIA 驱动分别由官方提供。[Git for Windows](https://git-scm.com/downloads/win) · [NVIDIA 驱动](https://www.nvidia.com/en-us/drivers/) · [PyTorch 对应版本](https://pytorch.org/get-started/previous-versions/)
+## 二、软件与模型版本锁总览
 
-| 用途 | 软件或模型 | 版本、文件及目标位置 | 官方来源 |
+只安装你所选路线需要的组件。容量按十进制计，仅含指定模型文件。
+
+| 用途 | 软件或模型 | 固定版本与本地目标位置 | 官方来源 |
 |---|---|---|---|
-| 本机生图 | ComfyUI | 0.42.0，提交 `8f04fd6ecf4a548937971e840af2a985529fab76`，放入 `vendor/ComfyUI_qwen21_restored/` | [Comfy-Org/ComfyUI](https://github.com/Comfy-Org/ComfyUI) |
-| 本机生图权重 | Qwen Image 2.1，约 14.24 GB | 提交 `aacf31a6d48e707f352ecba714cee0680da3479b`。在 `models/` 下使用 `diffusion_models/qwen_image_2.1_int8_convrot.safetensors`、`text_encoders/qwen3vl_8b_w4a8.safetensors` 和 `vae/qwen_image_2.1_vae_bf16.safetensors` | [Comfy 量化权重](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) · [Qwen 研究许可](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) |
-| 本机拆层 | See-through 原生推理代码 | 提交 `df019de5129d6c4b406587a14c3501669441a783`，放入 `vendor/see-through/` | [See-through 源码](https://github.com/shitagaki-lab/see-through) |
-| 透明语义图层 | SeeThrough LayerDiff 3D v0.0.2，约 10.16 GB | 提交 `4477e6ce529bc6a141732e1a55a4932176db3b89`，完整仓库放入 `models/see-through/layerdiff/` | [LayerDiff 权重与许可](https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d) |
-| 深度与遮挡 | SeeThrough Marigold v0.0.1，约 3.28 GB | 提交 `4f4ffc46050b6feb764b628859968a26e76e6b6a`，完整仓库放入 `models/see-through/depth/` | [Marigold 权重与许可](https://huggingface.co/layerdifforg/seethroughv0.0.1_marigold) |
-| 原生局部细分 | LaMa，约 205 MB | 提交 `ff1a30bac3d13d942ebac7532ccecfba784207a3`，文件 `lama_large_512px.ckpt` 放入 `.local/cache/see-through-torch/hub/checkpoints/` | [LaMa 权重](https://huggingface.co/dreMaz/AnimeMangaInpainting) |
-| 编辑、绑定与导出 | Live2D Cubism Editor **5.3.04 for Windows**，附带 JRE 17；JPype1 **1.7.1** | 适配器校验 Editor JAR，安装目录和命令见下文 | [Cubism Editor 下载及旧版入口](https://www.live2d.com/en/cubism/download/editor/) · [JPype1](https://pypi.org/project/jpype1/1.7.1/) |
-| 实际播放验收 | Cubism 5 SDK for Web R5 的 Core、官方 Web Framework、Google Chrome | Core 由 Live2D 官方 SDK 提供。Framework 固定 `d4da0aa07e47d2c1e4f5fa7ea6047861ea5e5d0b`。编译使用 Node.js 24 和 TypeScript 5.9.3 | [Web SDK](https://www.live2d.com/en/sdk/download/web/) · [Framework](https://github.com/Live2D/CubismWebFramework) · [Chrome](https://www.google.com/chrome/) · [Node.js](https://nodejs.org/en/download) · [TypeScript](https://www.npmjs.com/package/typescript/v/5.9.3) |
+| 本机生图引擎 | ComfyUI | `0.42.0`（commit `8f04fd6ecf4a548937971e840af2a985529fab76`），放入 `vendor/ComfyUI_qwen21_restored/` | [Comfy-Org/ComfyUI](https://github.com/Comfy-Org/ComfyUI) |
+| 本机生图权重 | Qwen Image 2.1（约 14.24 GB） | commit `aacf31a6d48e707f352ecba714cee0680da3479b`；放 `models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors`、`models/text_encoders/qwen3vl_8b_w4a8.safetensors`、`models/vae/qwen_image_2.1_vae_bf16.safetensors` | [Comfy 量化权重](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) · [许可](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE) |
+| 本机拆层源码 | See-through 原生代码 | commit `df019de5129d6c4b406587a14c3501669441a783`，放入 `vendor/see-through/` | [See-through](https://github.com/shitagaki-lab/see-through) |
+| 透明语义图层 | SeeThrough LayerDiff 3D v0.0.2（约 10.16 GB） | commit `4477e6ce529bc6a141732e1a55a4932176db3b89`，放入 `models/see-through/layerdiff/` | [LayerDiff](https://huggingface.co/layerdifforg/seethroughv0.0.2_layerdiff3d) |
+| 深度与遮挡 | SeeThrough Marigold v0.0.1（约 3.28 GB） | commit `4f4ffc46050b6feb764b628859968a26e76e6b6a`，放入 `models/see-through/depth/` | [Marigold](https://huggingface.co/layerdifforg/seethroughv0.0.1_marigold) |
+| 原生局部细分 | LaMa（约 205 MB） | commit `ff1a30bac3d13d942ebac7532ccecfba784207a3`，文件 `lama_large_512px.ckpt` 放入 `.local/cache/see-through-torch/hub/checkpoints/` | [LaMa](https://huggingface.co/dreMaz/AnimeMangaInpainting) |
+| 编辑与绑定 | Live2D Cubism Editor **5.3.04 for Windows**（附 JRE 17）+ JPype1 **1.7.1** | `C:\Program Files\Live2D Cubism 5.3\app` 或 `.local/cache/cubism-5.3.04/app` | [Cubism Editor](https://www.live2d.com/en/cubism/download/editor/) · [JPype1](https://pypi.org/project/jpype1/1.7.1/) |
+| 实播验收 | Cubism 5 SDK for Web R5 Core + 官方 Web Framework + Chrome | Framework 固定 `d4da0aa07e47d2c1e4f5fa7ea6047861ea5e5d0b`；Node.js 24 + TypeScript 5.9.3 | [Web SDK](https://www.live2d.com/en/sdk/download/web/) · [Framework](https://github.com/Live2D/CubismWebFramework) |
 
-**使用云端 GPU。** 两个私有 ZeroGPU Space 分别提供 Qwen 生图和 SeeThrough 拆层。可以在网页上传图片，或在 PowerShell 运行本地客户端。[ZeroGPU 接口与调用示例](deploy/huggingface/ZEROGPU.md)
+---
 
-项目原有阶段脚本也支持独立的 Docker Space，分别提供 ComfyUI 和拆层任务 API。云端构建时下载权重，本机通过下列环境变量选择相应后端。额外调用的局部原生细分工具仍按本地配置运行。[Docker 部署、硬件选择与计费说明](deploy/huggingface/README.md)
+## 三、路线 A：纯本机部署 Qwen 和 SeeThrough（无需 Hugging Face）
 
-```powershell
-& .\.local\see-through-env\Scripts\hf.exe auth login
-$env:LIVE2D_QWEN_SPACE = 'https://你的生图应用子域名.hf.space'
-$env:LIVE2D_SEETHROUGH_SPACE = 'https://你的拆层应用子域名.hf.space'
-& $taskPython -B tools/hf_spaces.py both
-```
+适合本机有 NVIDIA 独立显卡（建议 16 GB+ 显存；Qwen 与 SeeThrough 串行执行、不会同时占卡）、不想或无法使用 Hugging Face 云端 GPU 的用户。
 
-只设置一个地址时，把 `both` 换成 `qwen` 或 `seethrough`。下列本机安装命令适用于相应阶段留在本机的情况。
-
-### 本机 Qwen
+### 3.1 本机部署 Qwen Image 2.1（ComfyUI）
 
 ```powershell
+$taskPython = '.\.local\see-through-env\Scripts\python.exe'
 New-Item -ItemType Directory -Force vendor | Out-Null
+
+# 1. 拉取固定版本的 ComfyUI
 git clone --filter=blob:none --no-checkout https://github.com/Comfy-Org/ComfyUI.git vendor/ComfyUI_qwen21_restored
 git -C vendor/ComfyUI_qwen21_restored checkout --detach 8f04fd6ecf4a548937971e840af2a985529fab76
+
+# 2. 创建 Qwen 独立环境并安装 PyTorch CUDA 与依赖
 py -3.12 -m venv .local/comfy-qwen21-env
 $qwenPython = '.\.local\comfy-qwen21-env\Scripts\python.exe'
 & $qwenPython -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
 & $qwenPython -m pip install -r vendor/ComfyUI_qwen21_restored/requirements.txt transformers==5.20.1
+
+# 3. 下载并逐文件校验 Qwen 权重（可不加 --download 仅核对已有权重）
 & $taskPython -B tools/prepare_release_models.py qwen --download
-& .\scripts\start-local-services.ps1 -Service Comfy -ComfyPython $qwenPython -ComfySource (Resolve-Path vendor/ComfyUI_qwen21_restored).Path
+
+# 4. 启动本机 ComfyUI 服务（默认监听 http://127.0.0.1:47844）
+& .\scripts\start-local-services.ps1 -Service Comfy `
+    -ComfyPython (Resolve-Path $qwenPython).Path `
+    -ComfySource (Resolve-Path vendor/ComfyUI_qwen21_restored).Path
 ```
 
-### 本机 SeeThrough
+如需仅检查本机 ComfyUI 服务是否就绪，可加 `-CheckOnly`。权重锁位于 [config/model-locks/qwen21.json](config/model-locks/qwen21.json)。
+
+### 3.2 本机部署 SeeThrough（含 LayerDiff / Marigold / LaMa）
 
 ```powershell
+$taskPython = '.\.local\see-through-env\Scripts\python.exe'
 New-Item -ItemType Directory -Force vendor | Out-Null
+
+# 1. 拉取固定版本的 SeeThrough 推理源码
 git clone --filter=blob:none --no-checkout https://github.com/shitagaki-lab/see-through.git vendor/see-through
 git -C vendor/see-through checkout --detach df019de5129d6c4b406587a14c3501669441a783
+
+# 2. 在主环境安装 PyTorch CUDA 与 SeeThrough 依赖
 & $taskPython -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
 & $taskPython -m pip install -r deploy/huggingface/seethrough/requirements.txt
+
+# 3. 下载并逐文件校验 LayerDiff、Marigold 和 LaMa 权重
 & $taskPython -B tools/prepare_release_models.py seethrough --download
 ```
 
-下载器逐文件核对字节数与 SHA-256，复用已匹配的文件。省略 `--download` 即可检查手动下载或从已有安装复制的权重。SeeThrough 的全部权重验证通过后才会在本机写入 `.local/see-through-download-status.json`。[Qwen 文件锁](config/model-locks/qwen21.json) · [SeeThrough 与 LaMa 文件锁](config/model-locks/seethrough.json)
+全部权重校验通过后会自动生成 `.local/see-through-download-status.json`（权重锁见 [config/model-locks/seethrough.json](config/model-locks/seethrough.json)）。下载模型若需走镜像或代理，可在运行前设置 `$env:HF_ENDPOINT` 或 `$env:HTTPS_PROXY`。
 
-## 从一张新参考图开始
+### 3.3 确认本机后端已就绪
 
-将自己的角色图保存为 `input/character.png`，在最终使用的项目位置建计划；新建的阶段脚本会记住该位置。先检查所选两个后端，再启动生图。
+**不要设置任何 `LIVE2D_*SPACE` / `LIVE2D_HF_BACKEND` 环境变量**，直接跑预检：
 
 ```powershell
 & $taskPython -B tools/psd_workflow.py preflight
-& $taskPython -B tools/psd_workflow.py new --input .\input\character.png --project my_avatar
-& $taskPython -B .\workspace\my_avatar\raw\config\01_generate_base.py
 ```
 
-在本次立绘的画面复核和回执通过后运行 `raw/splited/config/03_split.py`。核对脸底、发层、颈领和衣物层序，并完成语义映射后运行 `processed/config/04_export_psd.py`。正面 PSD 的导入入口为 `rigging/config/05_bind.py`，之后按绑定手册生成、导出和播放。冻结文档内提及的历史案例保存在开发工作区，发布包供接收方从新输入建立自己的项目。[项目入口](AGENTS.md) · [工具与回执](TOOL.md) · [生图至 PSD](LAYER.md) · [绑定与导出](RIGGING.md)
+返回 `"backends": {"qwen": "local", "seethrough": "local"}` 即代表完全走本机。
 
-## 绑定与 SDK 环境
+---
 
-安装官方 Cubism Editor 5.3.04 并按厂商要求完成授权。本机桥读取 `C:\Program Files\Live2D Cubism 5.3\app`，也支持项目内 `.local/cache/cubism-5.3.04/app`。核对 `lib/Live2D_Cubism.jar` 的 SHA-256 为 `c9bb3e9960bf49908a531b7010421c393a8dd5f9376745eb6fdb273f41a1cf5d`。准备绑定桥的隔离依赖。
+## 四、路线 B：部署到 Hugging Face 云端 GPU（本机仅需 CPU）
+
+如果本机没有大显存显卡，可以把 Qwen 与 SeeThrough 部署到自己的私有 Hugging Face Space。提供两种云端模板：
+
+| 方案 | 计费方式 | 部署目录 | 本地直连客户端 | 详细说明 |
+|---|---|---|---|---|
+| **B1. ZeroGPU Gradio Space（推荐）** | HF PRO 共享 ZeroGPU（每日基础额度 + 按秒超额） | `deploy/huggingface/qwen-zerogpu/`<br>`deploy/huggingface/seethrough-zerogpu/` | `tools/hf_zerogpu.py` / `tools/hf_gradio_stage.py` | [deploy/huggingface/ZEROGPU.md](deploy/huggingface/ZEROGPU.md) |
+| **B2. Docker GPU Space** | 独立单卡按开机分钟计费（如 L4 / L40S） | `deploy/huggingface/qwen/`<br>`deploy/huggingface/seethrough/` | `tools/hf_spaces.py` | [deploy/huggingface/README.md](deploy/huggingface/README.md) |
+
+### 4.1 B1 方案：部署两个私有 ZeroGPU Space（推荐）
+
+先登录 Hugging Face（需要有权创建和写入 Space 的 Token；若需代理请先设 `$env:HTTPS_PROXY`）：
 
 ```powershell
+$env:Path = (Resolve-Path .local\see-through-env\Scripts).Path + ';' + $env:Path
+hf auth login
+hf auth whoami
+
+$account = '你的HF用户名'
+
+# 1. 创建两个私有 ZeroGPU Gradio Space
+hf repos create "$account/live2d-qwen-zerogpu" --repo-type space --sdk gradio --flavor zero-a10g --private
+hf repos create "$account/live2d-seethrough-zerogpu" --repo-type space --sdk gradio --flavor zero-a10g --private
+
+# 2. 上传部署源码（每个目录包含 README.md、demo.py、requirements.txt）
+hf upload "$account/live2d-qwen-zerogpu" .\deploy\huggingface\qwen-zerogpu . --repo-type space --include README.md --include demo.py --include requirements.txt
+hf upload "$account/live2d-seethrough-zerogpu" .\deploy\huggingface\seethrough-zerogpu . --repo-type space --include README.md --include demo.py --include requirements.txt
+```
+
+等待两个 Space 在 HF 网页端构建变为 **Running** 后，记下各自的直接应用域名：
+- `https://<你的用户名>-live2d-qwen-zerogpu.hf.space`
+- `https://<你的用户名>-live2d-seethrough-zerogpu.hf.space`
+
+（注意：HF 子域名会将用户名中的下划线 `_` 转为 `-` 并全部小写，请以 Space 页面 **Embed this Space** 显示的实际 `https://*.hf.space` 为准。）
+
+### 4.2 B2 方案：部署两个私有 Docker GPU Space（可选）
+
+```powershell
+$account = '你的HF用户名'
+hf repos create "$account/live2d-qwen" --repo-type space --space-sdk docker --private
+hf repos create "$account/live2d-seethrough" --repo-type space --space-sdk docker --private
+hf upload "$account/live2d-qwen" .\deploy\huggingface\qwen . --repo-type space
+hf upload "$account/live2d-seethrough" .\deploy\huggingface\seethrough . --repo-type space
+
+# 在 HF Settings 或用 CLI 选卡（建议 Qwen 用 L4 24GB，SeeThrough 用 L40S 48GB）并设空闲休眠
+hf spaces settings "$account/live2d-qwen" --hardware l4x1 --sleep-time 900
+hf spaces settings "$account/live2d-seethrough" --hardware l40sx1 --sleep-time 900
+```
+
+### 4.3 部署到 HF 后，本地哪些配置/文件需要改？
+
+#### 方式 1：只改环境变量（推荐，不改动任何源码文件）
+
+- **如果你部署的是 ZeroGPU（B1）**，在运行项目脚本或启动 Agent 的 PowerShell 窗口中设置：
+  ```powershell
+  $taskPython = '.\.local\see-through-env\Scripts\python.exe'
+  $env:LIVE2D_HF_BACKEND = 'zerogpu'
+  $env:LIVE2D_HF_QWEN_SPACE = 'https://<你的用户名>-live2d-qwen-zerogpu.hf.space'
+  $env:LIVE2D_HF_SEETHROUGH_SPACE = 'https://<你的用户名>-live2d-seethrough-zerogpu.hf.space'
+
+  # 验证两个 Space 在线且模型哈希匹配（不消耗 GPU 配额）
+  & $taskPython -B tools/hf_zerogpu.py info both
+  ```
+  设好后，`01_generate_base.py` 与 `03_split.py` 会自动路由到你自己的 ZeroGPU Space；也可以直接运行 `tools/hf_gradio_stage.py base|split --project <项目目录>`。
+
+- **如果你部署的是 Docker Space（B2）**，设置（注意**不要**设置 `LIVE2D_HF_BACKEND=zerogpu`）：
+  ```powershell
+  $taskPython = '.\.local\see-through-env\Scripts\python.exe'
+  $env:LIVE2D_QWEN_SPACE = 'https://<你的Qwen子域名>.hf.space'
+  $env:LIVE2D_SEETHROUGH_SPACE = 'https://<你的SeeThrough子域名>.hf.space'
+
+  # 验证连通性与远端 CUDA 设备
+  & $taskPython -B tools/psd_workflow.py preflight
+  & $taskPython -B tools/hf_spaces.py both
+  ```
+  只设置其中一个变量时，另一个阶段自动留在本机运行；想切回纯本机时用 `Remove-Item Env:LIVE2D_*` 清除即可。
+
+#### 方式 2：想把你自己的 ZeroGPU Space 写成项目永久默认地址（改这 2 个文件）
+
+项目仓库里默认写的是原作者私有 Space 占位地址；如果不想每次开终端都设环境变量，直接把下面 **2 个文件**中的 URL 替换成你自己的 `https://*.hf.space` 即可：
+
+1. **`tools/hf_zerogpu.py`**（约第 22–25 行）：修改 `SPACES` 字典中的 `"qwen"` 和 `"seethrough"` 地址。
+2. **`tools/hf_gradio_stage.py`**（约第 20–23 行）：修改 `GRADIO_SPACES` 字典中的 `'qwen'` 和 `'seethrough'` 地址。
+
+> **注意**：`tools/psd_workflow.py` 在创建新项目时会记录关键工具的哈希，改完上述两个文件后再新建项目即可；不要改四个冻结文档（`AGENTS.md` / `TOOL.md` / `LAYER.md` / `RIGGING.md`），以免触发冻结校验报错。私有 Space 鉴权统一读取 `hf auth login` 本机凭据或 `$env:HF_TOKEN`。
+
+---
+
+## 五、Live2D Cubism 绑定与官方 SDK 播放环境
+
+安装官方 **Live2D Cubism Editor 5.3.04 for Windows** 并完成授权（默认路径 `C:\Program Files\Live2D Cubism 5.3\app`，也支持放入 `.local/cache/cubism-5.3.04/app`）。适配器会校验 `lib/Live2D_Cubism.jar` 的 SHA-256 为 `c9bb3e9960bf49908a531b7010421c393a8dd5f9376745eb6fdb273f41a1cf5d`。
+
+```powershell
+$taskPython = '.\.local\see-through-env\Scripts\python.exe'
+# 1. 安装绑定桥隔离依赖 JPype1
 & $taskPython -m pip install --target .local/cubism_api/python JPype1==1.7.1
-```
 
-播放验收使用官方 Core 和 Framework。解压从 Live2D 下载的 **Cubism 5 SDK for Web R5**，将下方 `$sdkCore` 指向其中的实际文件。安装 Windows 版 Chrome 到 `C:\Program Files\Google\Chrome\Application\chrome.exe`。在项目根目录运行以下命令准备 SDK。
-
-```powershell
-$sdkCore = 'C:\下载目录\CubismSdkForWeb\Core\live2dcubismcore.min.js'
+# 2. 配置官方 Cubism 5 SDK for Web R5 Core 与 Web Framework（需安装 Chrome 与 Node.js 24）
+$sdkCore = 'C:\你的下载目录\CubismSdkForWeb\Core\live2dcubismcore.min.js'
 $coreDir = '.local/reference_study/official_mouths/web_sdk'
 New-Item -ItemType Directory -Force $coreDir, 'vendor' | Out-Null
 Copy-Item -LiteralPath $sdkCore -Destination $coreDir
+
 git clone --filter=blob:none --no-checkout https://github.com/Live2D/CubismWebFramework.git vendor/CubismWebFramework_physics_checks
 git -C vendor/CubismWebFramework_physics_checks checkout --detach d4da0aa07e47d2c1e4f5fa7ea6047861ea5e5d0b
 npm.cmd install --prefix .local/sdk-build --no-save typescript@5.9.3
 & .\.local\sdk-build\node_modules\.bin\tsc.cmd -p vendor/CubismWebFramework_physics_checks/tsconfig.json --module commonjs --target ES2020 --noCheck --declaration false --declarationMap false --sourceMap false --rootDir vendor/CubismWebFramework_physics_checks/src --outDir .local/cubism_api/framework_cjs
 ```
 
-原生导出后用 `tools/cubism_sdk_probe.py --model <本次.model3.json> --spec <本次探针配置.json> --output <新目录>` 生成实播回执。Web Framework 的 shader 从上述源码树读取。Core、Editor 和用户许可证均由使用者通过 Live2D 官方渠道取得。[官方 Core 获取方式](https://docs.live2d.com/en/cubism-sdk-manual/cubism-core/) · [SDK 条款](https://www.live2d.com/en/terms/)
+原生导出后可用 `tools/cubism_sdk_probe.py --model <本次.model3.json> --spec <本次探针配置.json> --output <新目录>` 在真实 Chrome WebGL 中生成实播回执。
 
-### 可选工具
+---
+
+## 六、从一张新参考图开始运行
+
+将角色参考图放入 `input/character.png`（本机或 HF 环境变量按第三/四节配好后）：
+
+```powershell
+$taskPython = '.\.local\see-through-env\Scripts\python.exe'
+& $taskPython -B tools/psd_workflow.py preflight
+& $taskPython -B tools/psd_workflow.py new --input .\input\character.png --project my_avatar
+& $taskPython -B .\workspace\my_avatar\raw\config\01_generate_base.py
+```
+
+随后按阶段推进：
+1. 立绘画面复核通过后运行 `workspace\my_avatar\raw\splited\config\03_split.py`；
+2. 核对脸底、发层、颈领与前后裙遮挡并完成语义映射后，运行 `workspace\my_avatar\processed\config\04_export_psd.py` 导出并回读正面 PSD；
+3. 运行 `workspace\my_avatar\rigging\config\05_bind.py` 导入静态 Cubism 工程，随后按绑定工具链完成单轴、四角、前发贴廓转向（`tools/bind_front_hair_turn.py`）、粗眼线开口向上眨眼与 Z 轴全量程（`tools/bind_eyelids_gpt.py`）、表情物理与 SDK 实播导出。
+
+---
+
+## 七、可选工具与许可说明
 
 | 使用情形 | 下载与配置 |
 |---|---|
-| 在 DeepSeek Harness 内运行整轮制作测试 | 安装 Windows 版 DSH，使用自己账号登录。现有桌面适配参考 0.2.1-rc.3。按 TOOL 第 5.1 节发起可见的新会话。测试目录准备器要求 `.local/cache/cubism-5.3.04` 指向已获授权的完整 5.3.04 安装目录，素材包也需就位。使用 JavaScript 数学运算接口时，另运行 `& $taskPython -m pip install quickjs==1.19.4`。[DeepSeek Harness 发布页](https://github.com/deepseek-ai/deepseek-harness/releases) · [QuickJS Python 绑定](https://pypi.org/project/quickjs/1.19.4/) |
-| 单独启动 CPU 视觉辅助服务 | 下载 llama.cpp **b12015 Windows x64 CPU** 压缩包，将 `llama-server.exe` 及其配套 DLL 放入 `vendor/llama.cpp/b12015/`。执行 `tools/prepare_release_models.py vision --download` 准备 Qwen3-VL-2B-Instruct 的 Q4_K_M 和 Q8 视觉投影，再用 `scripts/start-local-services.ps1 -Service Vision` 启动。[llama.cpp b12015](https://github.com/ggml-org/llama.cpp/releases/tag/b12015) · [Qwen 视觉权重](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF) · [文件锁](config/model-locks/vision.json) |
-| 复用旧版动漫面部定位或 PSD2Live 工具 | 按需取 anime-face-detector 及 HRNetv2、YOLOv3 模型，或 PSD2Live 3.6.7。默认正面生成、原生拆层和 Cubism 导出可直接按上面的步骤运行。[检测器](https://github.com/hysts/anime-face-detector) · [HRNetv2](https://huggingface.co/hysts/anime-face-detector-hrnetv2) · [YOLOv3](https://huggingface.co/hysts/anime-face-detector-yolov3) · [PSD2Live](https://github.com/tsunehimatoi/psd2live) |
+| 在 DeepSeek Harness 中运行整轮自动化制作 | 安装 Windows 版 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/releases)（参考 0.2.1-rc.3）。使用 JS 数学运算接口时运行 `& $taskPython -m pip install quickjs==1.19.4`。派发全流程时无需让 Agent 读 `README.md`，直接指向工作区与输入图文件名即可。 |
+| 单独启动 CPU 视觉辅助服务 | 下载 llama.cpp **b12015 Windows x64 CPU** 放入 `vendor/llama.cpp/b12015/`，运行 `tools/prepare_release_models.py vision --download`，再用 `scripts/start-local-services.ps1 -Service Vision` 启动（锁见 [config/model-locks/vision.json](config/model-locks/vision.json)）。 |
+| 打包校验发布 ZIP | `py -3.12 -B tools/package_project_release.py --version YYYY.MM.DD` 或 `--verify <zip>`。 |
 
-作者、软件与模型许可、原始角色的既有署名见第三方说明。自己的角色输入、旧工程、凭据和本机日志由使用者保管。[第三方来源与许可](THIRD_PARTY_NOTICES.md)
+第三方软件、模型权重与原始角色的授权及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。个人输入图、工程文件、凭据与本机日志默认已被 `.gitignore` 排除，请自行妥善保管。

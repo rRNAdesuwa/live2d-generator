@@ -23,7 +23,19 @@ SPACES = {
     "qwen": "https://rrnadesu-live2d-qwen-zerogpu.hf.space",
     "seethrough": "https://rrnadesu-live2d-seethrough-zerogpu.hf.space",
 }
+SPACE_ENV = {
+    "qwen": ("LIVE2D_HF_QWEN_SPACE", "LIVE2D_QWEN_SPACE"),
+    "seethrough": ("LIVE2D_HF_SEETHROUGH_SPACE", "LIVE2D_SEETHROUGH_SPACE"),
+}
 TIMEOUT = (45, 180)
+
+
+def space_url(stage):
+    for key in SPACE_ENV[stage]:
+        value = os.environ.get(key, "").strip().rstrip("/")
+        if value:
+            return value
+    return SPACES[stage]
 
 
 def digest(path):
@@ -77,7 +89,7 @@ def wait_result(session, base, endpoint, event_id):
 
 
 def info(session, stage):
-    base = SPACES[stage] + "/gradio_api"
+    base = space_url(stage) + "/gradio_api"
     return wait_result(session, base, "model_info", submit(session, base, "model_info", []))[0]
 
 
@@ -170,7 +182,7 @@ def validate_result(path, endpoint, receipt, request):
 def run(session, options):
     endpoint = options.command
     generating = endpoint == "generate"
-    base = SPACES["qwen" if generating else "seethrough"] + "/gradio_api"
+    base = space_url("qwen" if generating else "seethrough") + "/gradio_api"
     source = options.reference if generating else options.input
     check_image(source, png=not generating)
     request = {"endpoint": base + "/call/" + endpoint, "input_sha256": digest(source),

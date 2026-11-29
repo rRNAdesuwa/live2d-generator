@@ -78,7 +78,7 @@ def prepare(name, source):
     acl=grant_task_owner(task)
     evidence.mkdir(parents=True)
     records = []
-    for file in ['AGENTS.md', 'TOOL.md', 'LAYER.md', 'RIGGING.md', 'FROZEN_DOCS.lock.json', 'README.md']:
+    for file in ['AGENTS.md', 'TOOL.md', 'LAYER.md', 'RIGGING.md', 'FROZEN_DOCS.lock.json']:
         shutil.copyfile(ROOT/file, task/file)
     for folder in ['input', 'tools', 'scripts', 'config', 'workspace', 'review_queue', 'toolkit', '.local', 'assets/library']:
         (task/folder).mkdir(parents=True, exist_ok=True)

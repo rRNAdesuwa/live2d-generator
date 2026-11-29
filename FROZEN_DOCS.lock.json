@@ -1,13 +1,13 @@
 {
     "schema":  "live2d-frozen-docs/1",
-    "locked_at":  "2026-11-29 07:18:54 +09:00",
+    "locked_at":  "2026-11-29 17:35:00 +09:00",
     "owner":  "user",
     "agent_permission":  "read-only",
     "files":  [
                   {
                       "file":  "AGENTS.md",
-                      "sha256":  "afa36963b4493985e9e9f9bae2c5d5c05c4ded20fba01cad1a4535cbdc3e6b0a",
-                      "bytes":  14557
+                      "sha256":  "9f1aeb425d688a822906482d096e189b7b502d0a3997bcbed949abd70bca0973",
+                      "bytes":  15014
                   },
                   {
                       "file":  "TOOL.md",
