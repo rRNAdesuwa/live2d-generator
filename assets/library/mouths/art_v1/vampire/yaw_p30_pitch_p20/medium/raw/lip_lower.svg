@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>吸血鬼牙; yaw +30; pitch +20; opening 0.5; form 0; vowel none</title><desc>Original editable vector artwork. No skin, lower teeth, raster images, external resources or third-party model artwork. Raw components are complete; preview uses an opening clip. This SVG is not a Cubism rig.</desc><defs>
+<linearGradient id="oral" x1="0" y1="0" x2=".1" y2="1"><stop stop-color="#431923"/><stop offset=".66" stop-color="#722b3c"/><stop offset="1" stop-color="#8a3b4c"/></linearGradient>
+<linearGradient id="enamel" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c6c9d5"/><stop offset=".62" stop-color="#f7f8fc"/><stop offset="1" stop-color="#fafbff"/></linearGradient>
+<linearGradient id="lingual" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#d6808e"/><stop offset=".55" stop-color="#cb6e80"/><stop offset="1" stop-color="#a94a64"/></linearGradient>
+</defs><g id="lip_lower"><path d="M 118.918,237.524 C 142.914,264.270 186.560,290.209 243.627,279.336 C 305.974,269.397 362.453,223.231 397.696,182.099" fill="none" stroke="#863f52" stroke-width="1.8" stroke-linecap="round"/></g></svg>

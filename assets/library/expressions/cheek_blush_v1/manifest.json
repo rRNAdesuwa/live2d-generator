@@ -1,0 +1,510 @@
+{
+  "schema": "live2d-expression-overlay/1",
+  "id": "cheek-blush-v1",
+  "label": "腮红",
+  "created_at": "2026-11-11T17:01:19+09:00",
+  "status": "art_generated",
+  "canvas": [
+    512,
+    512
+  ],
+  "formats": [
+    "svg",
+    "rgba8_srgb_png"
+  ],
+  "authoring": {
+    "method": "项目原创SVG曲线与透明渐变；PNG由对应SVG栅格化。",
+    "source_kind": "prepared_generic_asset",
+    "generator": "tools/build_expression_overlays.py",
+    "generator_sha256": "5005bbdca42c068a62949c77fb8d025871cc51098d9ac1c935f3b7a3b615e7b5",
+    "renderer": "resvg_py 0.5.0",
+    "official_sample_pixels_included": false,
+    "base_skin_included": false
+  },
+  "usage": "项目原创通用透明表情层，供项目内部复用。按方向定位到角色自身脸部，不附底肤、脸形或五官。",
+  "references": [
+    {
+      "url": "https://docs.live2d.com/zh-CHS/cubism-editor-manual/standard-parameter-list/",
+      "use": "脸颊泛红使用ParamCheek，范围0～1。"
+    },
+    {
+      "url": "https://docs.live2d.com/zh-CHS/cubism-editor-manual/clipping-mask/",
+      "use": "以对应方向的脸部图形网格ID剪贴表情层。"
+    }
+  ],
+  "direction_convention": {
+    "yaw_positive": "nose toward image LEFT",
+    "pitch_positive": "looking UP",
+    "L_R": "character anatomical left/right; neutral L on image right"
+  },
+  "cubism_integration": {
+    "parameter": {
+      "id": "ParamCheek",
+      "is_official_standard": true,
+      "range": [
+        0,
+        1
+      ],
+      "default_for_this_overlay": 0
+    },
+    "opacity_keys": [
+      {
+        "value": 0,
+        "artmesh_opacity": 0
+      },
+      {
+        "value": 1,
+        "artmesh_opacity": 1
+      }
+    ],
+    "clipping": "本方向的原生脸部皮肤ArtMesh。暗影渐变覆盖面有意留宽，由脸部蒙版收边。",
+    "placement": "独立叠在脸底上、眼眉及其他五官下。按各方向的眼线和颊部锚点定位，随头部变形。",
+    "default_blend": "Normal/Over",
+    "alternate_blend": null,
+    "optional_line_layers": "单独图层，默认不启用。",
+    "scope": "素材与接入建议；未绑定到任何角色。"
+  },
+  "sets": [
+    {
+      "direction": "yaw_m30_pitch_m20",
+      "yaw": -30,
+      "pitch": -20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          188.0,
+          323.0
+        ],
+        "cheek_center_L": [
+          380.0,
+          299.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_m30_pitch_m20/raw/cheek_blush_R.svg",
+          "png": "yaw_m30_pitch_m20/raw/cheek_blush_R.png",
+          "svg_sha256": "0c831c9b0a954b0b3049ea04156d9a5247aa948ba800f123168b9c9bd8bab61f",
+          "sha256": "f342d7d85e45d9b64092c1617d192c5c3c8d97f9144fd8626ffd7f53c56b5dcf"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_m30_pitch_m20/raw/cheek_blush_L.svg",
+          "png": "yaw_m30_pitch_m20/raw/cheek_blush_L.png",
+          "svg_sha256": "3a0b6ae5a29bf53d319a447b19f3c0cf4ff246d1c9844722257ef98f5c149924",
+          "sha256": "4f9fc4413fc1e503bb4bc1bb2ea26dd5fb523411a047ed2a43b10186600e8e27"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_m30_pitch_m20/raw/cheek_lines_R.svg",
+          "png": "yaw_m30_pitch_m20/raw/cheek_lines_R.png",
+          "svg_sha256": "0e2e8506e9e295b40808bf1721ebba329a0a33e09a43d08fe668ea9c37ee3ca6",
+          "sha256": "7038a833f541a32bf222bfb7ded5acec789f71c6793e17a24417e16994caec70"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_m30_pitch_m20/raw/cheek_lines_L.svg",
+          "png": "yaw_m30_pitch_m20/raw/cheek_lines_L.png",
+          "svg_sha256": "e98fc128e8fbe257d3d5ceab400929002c3cd5fa9fc5e717f8d0f21dfaf9295b",
+          "sha256": "0c8f210c822a3ef1b316950fdaa847e922a5721af1e93c6130f65f680b6c470b"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_m20",
+      "yaw": 0,
+      "pitch": -20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          147.0,
+          311.0
+        ],
+        "cheek_center_L": [
+          365.0,
+          311.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p0_pitch_m20/raw/cheek_blush_R.svg",
+          "png": "yaw_p0_pitch_m20/raw/cheek_blush_R.png",
+          "svg_sha256": "8ad0d6f328d9540d87d858ddab382e3152ce3a053391bda24deae3fbc5f1c605",
+          "sha256": "379768a08bf3d76eeb9b7eeabd23c9b7be89ded618091699a289d0a55d4c89c2"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p0_pitch_m20/raw/cheek_blush_L.svg",
+          "png": "yaw_p0_pitch_m20/raw/cheek_blush_L.png",
+          "svg_sha256": "046700bd39db20a95d37804b28f767f605913bc8d3d08efad82074e55bf85145",
+          "sha256": "56baa435b53cde1be53e59d76a3f5f20899e1732f202b97c91aca22dfe078758"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p0_pitch_m20/raw/cheek_lines_R.svg",
+          "png": "yaw_p0_pitch_m20/raw/cheek_lines_R.png",
+          "svg_sha256": "92e1189dd61c5f1137113b09f4ee6c13c36e6be9b6df2e687743abf1e0b6f127",
+          "sha256": "0ec7da25d2cd3a3969c6230c89a6e29d4cea7e5d2591b6255695c64091c338cc"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p0_pitch_m20/raw/cheek_lines_L.svg",
+          "png": "yaw_p0_pitch_m20/raw/cheek_lines_L.png",
+          "svg_sha256": "a182976b0c016fb2e18240a8e7da918eaf14262398a0590efd02a2bd410e40f8",
+          "sha256": "a0a0c620daa4aec0492da1d0135670921c00e07141734c736f3f8bae2a26129a"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_m20",
+      "yaw": 30,
+      "pitch": -20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          132.0,
+          299.0
+        ],
+        "cheek_center_L": [
+          324.0,
+          323.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p30_pitch_m20/raw/cheek_blush_R.svg",
+          "png": "yaw_p30_pitch_m20/raw/cheek_blush_R.png",
+          "svg_sha256": "333bdca45026e71bccec7f59cdfcc0d6d37dbe2a2bc2e2f33b8033a734309679",
+          "sha256": "8105f87198cf4983bbc2b3df02dd39bb9ed1e2a23148a938ffcd2d00ca25dbd8"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p30_pitch_m20/raw/cheek_blush_L.svg",
+          "png": "yaw_p30_pitch_m20/raw/cheek_blush_L.png",
+          "svg_sha256": "5433afa0ab93ee576b6cdf162b7186b2504e544542cda214966cd526cc44e5be",
+          "sha256": "b7078897c1d7261c359f077bbddee810ecac0a47cd2ab67901f0ba4af2527aef"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p30_pitch_m20/raw/cheek_lines_R.svg",
+          "png": "yaw_p30_pitch_m20/raw/cheek_lines_R.png",
+          "svg_sha256": "08540fe6eaa7f77289e8f87c21dc474f8c9185744637b4329a06bf55e0826361",
+          "sha256": "ae078cf8ac31e5ed4d32b60470e7652c601c98c85c5a2ceff6c988daac3eeeab"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p30_pitch_m20/raw/cheek_lines_L.svg",
+          "png": "yaw_p30_pitch_m20/raw/cheek_lines_L.png",
+          "svg_sha256": "a1a11b3b180ba1fbf495ea5d08921cdb171a8b6889f75fcee0056eb6c9225e78",
+          "sha256": "655c13d6ba2d07d440a17c66d76c557cc2e8098406665261383f279bc7c6af04"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_m30_pitch_p0",
+      "yaw": -30,
+      "pitch": 0,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          188.0,
+          290.0
+        ],
+        "cheek_center_L": [
+          380.0,
+          282.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p0/raw/cheek_blush_R.svg",
+          "png": "yaw_m30_pitch_p0/raw/cheek_blush_R.png",
+          "svg_sha256": "febdb1fb5946ceee0dc72cf6c5b74c7a1e90f0c2a57a98de2c7b068c4b8ed511",
+          "sha256": "423785db77d6869ac734e7fb14479c179f374efc267966c16398b621b8cf4634"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p0/raw/cheek_blush_L.svg",
+          "png": "yaw_m30_pitch_p0/raw/cheek_blush_L.png",
+          "svg_sha256": "10e3270e80c20da03550613a7914a708dd7422cbc156bb32b343bc11cdea9e58",
+          "sha256": "d5b0b84153f3ad8563104061349e6679189b1902beff27fee4e510bf9ff1bbfb"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p0/raw/cheek_lines_R.svg",
+          "png": "yaw_m30_pitch_p0/raw/cheek_lines_R.png",
+          "svg_sha256": "029d8de78c220e311c1e49f87d6c5cdf8e772be4fe0146ef90b29eab4986981f",
+          "sha256": "8b66d2f7651c6a5cafe44032776ce80f4fc2744cc87b981d981d41c0cd69d981"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p0/raw/cheek_lines_L.svg",
+          "png": "yaw_m30_pitch_p0/raw/cheek_lines_L.png",
+          "svg_sha256": "8bc29e527cab8894a48198215e2a54e5049fb9ff1a1b5b33267bbb52fe8b7318",
+          "sha256": "f28c26a74bdab90b49e666de16bd422fd257c846e45c8c244abd0261281570c3"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_p0",
+      "yaw": 0,
+      "pitch": 0,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          147.0,
+          286.0
+        ],
+        "cheek_center_L": [
+          365.0,
+          286.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p0/raw/cheek_blush_R.svg",
+          "png": "yaw_p0_pitch_p0/raw/cheek_blush_R.png",
+          "svg_sha256": "e58c6e8a1a274fd478d0cbec79b18a8bc9f705de53af86e64726a2964cf6b8ee",
+          "sha256": "817a32a3b429c8fb5827a3a28527b3133427da9873afeff8667ad913ab438693"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p0/raw/cheek_blush_L.svg",
+          "png": "yaw_p0_pitch_p0/raw/cheek_blush_L.png",
+          "svg_sha256": "8259b96eaca33664fe50c73180a5e2e463a41d0143ea34ed6e7974818f5a42e7",
+          "sha256": "27750d489e7969c4f5178237dcd62bd8c74f4b5c0cd7298ca8a5c27e4f3ca0ba"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p0/raw/cheek_lines_R.svg",
+          "png": "yaw_p0_pitch_p0/raw/cheek_lines_R.png",
+          "svg_sha256": "65dc332cbf0164869d9f15a74c4352b35a888f1a6500bb56fafe6c1989c9f8c1",
+          "sha256": "f37c0e7967d3849e25511a551382a0948af1f2860cd3d213a5ffdc8d786e7a5b"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p0/raw/cheek_lines_L.svg",
+          "png": "yaw_p0_pitch_p0/raw/cheek_lines_L.png",
+          "svg_sha256": "8ecaba82d308b7d3dd09067b953508f6edff0ff2e77eb4e3c6d6608f4480f5df",
+          "sha256": "efd63c1350ba9f183deb93ace37b726d4d7192acb30d05bef201cf924e16d443"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_p0",
+      "yaw": 30,
+      "pitch": 0,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          132.0,
+          282.0
+        ],
+        "cheek_center_L": [
+          324.0,
+          290.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p0/raw/cheek_blush_R.svg",
+          "png": "yaw_p30_pitch_p0/raw/cheek_blush_R.png",
+          "svg_sha256": "6ecfe0bcbda56b3921ee40b6e8f56a5f0ea52a7d24adc1ff311dc2119e44c6f1",
+          "sha256": "52edde91f720177708ba6a1494e0dafc41df8baebeb413786894e516293c1f4d"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p0/raw/cheek_blush_L.svg",
+          "png": "yaw_p30_pitch_p0/raw/cheek_blush_L.png",
+          "svg_sha256": "e98dc281e70fb10a70956bed6913c6b44569112b9f14820335ceab59be6bcbfa",
+          "sha256": "754787ccf90005c2921a1337de0d2942b01e551484fb5e7214e9a546d78edb60"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p0/raw/cheek_lines_R.svg",
+          "png": "yaw_p30_pitch_p0/raw/cheek_lines_R.png",
+          "svg_sha256": "ad5d480401dea8d13a6faa397cf8aac87f163121070317dee4dce02a5a16baba",
+          "sha256": "48f303afc8c908704c162ad7e3fe2a86abeef04cd5438a9b5284dba36a717616"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p0/raw/cheek_lines_L.svg",
+          "png": "yaw_p30_pitch_p0/raw/cheek_lines_L.png",
+          "svg_sha256": "f3a61861c0463b3d43dcc2e95b0a9a08b7349831ec7f66f04133946e860ca38f",
+          "sha256": "594cd2689fc5eda230437af164f914e51cd3413ba8f6f221030ff7545ad9b28d"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_m30_pitch_p20",
+      "yaw": -30,
+      "pitch": 20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          188.0,
+          257.0
+        ],
+        "cheek_center_L": [
+          380.0,
+          265.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p20/raw/cheek_blush_R.svg",
+          "png": "yaw_m30_pitch_p20/raw/cheek_blush_R.png",
+          "svg_sha256": "f66f47dfc2940ff23ba4251f9bebb29b48fdc529ad60ac91acbc0674ed25674c",
+          "sha256": "e0865c7cc1e85a1708c36ae28d6d7b03ae87f1ada469754a2d53a66e050cc2da"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p20/raw/cheek_blush_L.svg",
+          "png": "yaw_m30_pitch_p20/raw/cheek_blush_L.png",
+          "svg_sha256": "5f72de5e9198c518d4d1024946a39da9df7abf8aa5735db948b603913020e052",
+          "sha256": "bb92bb5c92ded8e7568e59738cc9135fca6e3c821fbda680de8d24683f7161fc"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p20/raw/cheek_lines_R.svg",
+          "png": "yaw_m30_pitch_p20/raw/cheek_lines_R.png",
+          "svg_sha256": "d8a0c97f3a0c849dd8b97dcc2a8bd5fc8cb8fcf111e494d0f33b4fd8f9684d51",
+          "sha256": "f52216e4e0c8b86d0ced599f2ad6e30b2940e5856f1db69045e867cd0c0fa986"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p20/raw/cheek_lines_L.svg",
+          "png": "yaw_m30_pitch_p20/raw/cheek_lines_L.png",
+          "svg_sha256": "afcdc841e23abc85ca99d5bce16fd7993e6de43837879a99fc9e179e3ba06dbf",
+          "sha256": "1fd272ffc2d14373b2bd30922973c3f3670153384ffa19ed9d0a399a1349a8be"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_p20",
+      "yaw": 0,
+      "pitch": 20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          147.0,
+          261.0
+        ],
+        "cheek_center_L": [
+          365.0,
+          261.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p20/raw/cheek_blush_R.svg",
+          "png": "yaw_p0_pitch_p20/raw/cheek_blush_R.png",
+          "svg_sha256": "64a93401511388bba4ea83a96fd7ad45d0b51845dc659f7b48854cce3bc5be99",
+          "sha256": "96d74fee012e0d59cbf7139b5fc78beccc4b31070fdfd38e472a565956eaf928"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p20/raw/cheek_blush_L.svg",
+          "png": "yaw_p0_pitch_p20/raw/cheek_blush_L.png",
+          "svg_sha256": "dd44f62e563d8a82c24309289c391fb3d812b32b2320d7a0dceba823cea11c4c",
+          "sha256": "269e9733184802f76876301a6cb54018bdad7842fc2e11edc063fbe2d8332a3d"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p20/raw/cheek_lines_R.svg",
+          "png": "yaw_p0_pitch_p20/raw/cheek_lines_R.png",
+          "svg_sha256": "8d3bee8746d5e5c55cb99a97eb079e137aad695a83f1b4f7447d746b34a3ec6c",
+          "sha256": "af377d4123851719f2899e8a5be234201cedc4068d696ea9f636f399d80fceb7"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p20/raw/cheek_lines_L.svg",
+          "png": "yaw_p0_pitch_p20/raw/cheek_lines_L.png",
+          "svg_sha256": "0e79a837f6f408f0a45e45d556f4ca052c96598037f4ad6ad8fa86c797c4f592",
+          "sha256": "dce82fc2279ee2efd9ac894faba0d3a45bb1d425d1a2f7375a87c96770c8dc5d"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_p20",
+      "yaw": 30,
+      "pitch": 20,
+      "nominal_anchors": {
+        "cheek_center_R": [
+          132.0,
+          265.0
+        ],
+        "cheek_center_L": [
+          324.0,
+          257.0
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "cheek_blush_R",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p20/raw/cheek_blush_R.svg",
+          "png": "yaw_p30_pitch_p20/raw/cheek_blush_R.png",
+          "svg_sha256": "229c266e09d6d54abc11282c818ad1899498d30c3a4f1336c1573a18ee2dc911",
+          "sha256": "71454bc14f93821db62f16060bb34878b709812513b12b66e2955e132ab4f036"
+        },
+        {
+          "slot": "cheek_blush_L",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p20/raw/cheek_blush_L.svg",
+          "png": "yaw_p30_pitch_p20/raw/cheek_blush_L.png",
+          "svg_sha256": "663621ae5767ebc9fcb6e2d137644dc978881b1fd8b44f1789b6c341f5716bf3",
+          "sha256": "8a11139defdb8d8d0f65d998d23b66c163dd66ba38f3a112f9b64e5a6aaddeeb"
+        },
+        {
+          "slot": "cheek_lines_R",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p20/raw/cheek_lines_R.svg",
+          "png": "yaw_p30_pitch_p20/raw/cheek_lines_R.png",
+          "svg_sha256": "37a505ae47a0a40856b0582f10c568544e32e17177faaae60f3798ade3d3746c",
+          "sha256": "801ce3e791acd213fbbe3b2d1e4f6a99890930cbfa8a99e1f615fe7689e1e832"
+        },
+        {
+          "slot": "cheek_lines_L",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p20/raw/cheek_lines_L.svg",
+          "png": "yaw_p30_pitch_p20/raw/cheek_lines_L.png",
+          "svg_sha256": "4cc8a17bb5151917cf5c698bda2c7b56f03052e454b9718b727cad6cd10aee5a",
+          "sha256": "736910d8a557890c9e9df2840834d422b5ec115b8694d4ee745d7d9c343c9c1a"
+        }
+      ]
+    }
+  ]
+}

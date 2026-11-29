@@ -24,10 +24,10 @@ data/
 WORKLOG.md
 agent.md
 
-# Large binary project asset pack (distributed separately per README.md)
-assets/library/mouths/
+# Historical rebuild templates and character-specific templates (not generic runtime assets)
+assets/library/mouths/front_template_v9/
+assets/library/mouths/source_psd_9views/
 assets/library/rig_templates/
-assets/library/expressions/
 assets/library/inventory.json
 
 # Python bytecode

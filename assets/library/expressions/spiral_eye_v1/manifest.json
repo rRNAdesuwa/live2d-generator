@@ -1,0 +1,48 @@
+{
+  "schema": "generic-expression-overlay/1",
+  "asset_id": "spiral-eye-v1",
+  "canvas": [
+    512,
+    512
+  ],
+  "source_kind": "prepared_generic_asset",
+  "usage": "Project-authored mathematical SVG path, user-authorized project reuse. No third-party art or character pixels. No separate public redistribution licence supplied.",
+  "source_script_sha256": "061a5fc887e9a90400633a7ba643ae60f3b2781f5a868951efc0b74d1fbdeda4",
+  "sets": [
+    {
+      "direction": "yaw_p0_pitch_p0",
+      "yaw": 0,
+      "pitch": 0,
+      "nominal_anchors": {
+        "center": [
+          256,
+          256
+        ],
+        "radius": 171
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "spiral_eye",
+          "png": "spiral_eye.png",
+          "svg": "spiral_eye.svg",
+          "sha256": "84b83c632145c2149af54f947405b17c4b32c04e10a72f7eb844c6bf4a29c046",
+          "svg_sha256": "66c50bf0d46c74e547b8c618cc3b9e0cbe078568d904db1dbe66cb1d5f768fed",
+          "optional": false
+        }
+      ]
+    }
+  ],
+  "cubism_integration": {
+    "parameter": {
+      "id": "ParamEyeSpiral",
+      "range": [
+        0,
+        1
+      ],
+      "default": 0,
+      "discrete": true
+    },
+    "clipping": "Corresponding native eye white",
+    "placement": "Same iris parent; replace normal iris at expression endpoints. Inherit gaze and eyelid masks."
+  }
+}

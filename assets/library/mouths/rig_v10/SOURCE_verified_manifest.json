@@ -1,0 +1,379 @@
+{
+  "version": "v10",
+  "updated_at": "2026-11-10T08:59:43.656858+09:00",
+  "status": "mouth_only_direction_rig_technical_checks_complete_user_visual_acceptance_pending",
+  "models": [
+    {
+      "kind": "normal",
+      "cmo3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\mouth_normal_direction.cmo3",
+      "sha256": "b91b4285ed3d03675040f930398994e2bca99def95e076a3ee2380b172ae78e8",
+      "source_psd": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\mouth_normal_source.psd",
+      "model3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\sdk_editor\\mouth_normal_direction.model3.json",
+      "moc_sha256": "5c34c21d5b958f88fa40936279a53b52f7c1ea85474f2821a889b748da7f48b3",
+      "runtime_samples": 4024,
+      "runtime_problem_samples": 0,
+      "runtime_poses": 25,
+      "embedded_png_inventory_matches_v9": true,
+      "candidate_directory": "E:\\work\\Programming\\live2D generator\\.local\\cubism_api\\checks\\mouth_direction_02",
+      "candidate_equality": {
+        "mouth_normal_direction.moc3": true,
+        "mouth_normal_direction.1024/texture_00.png": true
+      },
+      "runtime_evidence": "Inherited explicitly from candidate with byte-identical MOC3 and texture.",
+      "editor_check": "opened_visually_observed_and_saved_in_actual_5.3.04",
+      "user_acceptance": false,
+      "label": "平牙",
+      "editor_sdk_equality": [
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\sdk_editor\\mouth_normal_direction.moc3",
+          "sha256": "5c34c21d5b958f88fa40936279a53b52f7c1ea85474f2821a889b748da7f48b3",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\sdk_editor\\mouth_normal_direction.model3.json",
+          "sha256": "acab1064eec4e69c6899c743262ea6284d40867d8d29fe6b918ad6c5ee754a87",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\sdk_editor\\mouth_normal_direction.cdi3.json",
+          "sha256": "39dc206ba7bac2fed49b20c5a4930b6334d255c456881159a9c84fc4b371a5c0",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\normal\\sdk_editor\\mouth_normal_direction.1024\\texture_00.png",
+          "sha256": "d7b6be6008ea4c602f5ac8364a70414e9d0b5449508c3b47e7ad4c14b7728acf",
+          "bytes_identical_to_checked_candidate": true
+        }
+      ],
+      "editor_observation": "Public A enlarged; byte-identical private candidate additionally inspected side/diagonal A,O,U,E,I and group stow.",
+      "embedded_source_checks": [
+        {
+          "slot": "mouth_inner",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\normal\\yaw_p0_pitch_p0\\wide\\raw\\mouth_inner.png",
+          "source_sha256": "b29b9df0949be36c84f3b74f447db813a8b914de457458fb8c2ca3c7f54dc00d",
+          "embedded": "imageFileBuf_3.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "tongue",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\normal\\yaw_p0_pitch_p0\\wide\\raw\\tongue.png",
+          "source_sha256": "9c6d75915f342b69ac5c22957292754b9981025514b22cc7328c8b538f86b0bd",
+          "embedded": "imageFileBuf_2.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "teeth_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\normal\\yaw_p0_pitch_p0\\wide\\raw\\teeth_upper.png",
+          "source_sha256": "3c1eda2f4ce17b5be5e61b59bed40610fc65fa33ae0e411da90c246e135a950e",
+          "embedded": "imageFileBuf_1.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_lower",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\normal\\yaw_p0_pitch_p0\\wide\\raw\\lip_lower.png",
+          "source_sha256": "21580fe45cc2fa319ab4a2f7ef92a7024e18c35f58331806cb60a57e50d1574d",
+          "embedded": "imageFileBuf_0.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\normal\\yaw_p0_pitch_p0\\wide\\raw\\lip_upper.png",
+          "source_sha256": "ac1dab146d0df5a34bda59aa0aee645824d7bc74aca82fdd4bbffe577821189d",
+          "embedded": "imageFileBuf.png",
+          "rgba_identical": true
+        }
+      ],
+      "source_psd_sha256": "0728889d472bb5381f1c50be10a4bbb7513a10eb27f2b7be3a5b4d3a03dd84ff",
+      "center_pose_max_error_pixels": 0.014719963073730469,
+      "center_pose_comparison_samples": 3255,
+      "character_native_skin_coverage": "not_in_this_mouth_only_model"
+    },
+    {
+      "kind": "canine",
+      "cmo3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\mouth_canine_direction.cmo3",
+      "sha256": "1c9abf2369f75bbb4852bcb0fb2391d1aa7e577060ed0db5a9767cd32455fcce",
+      "source_psd": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\mouth_canine_source.psd",
+      "model3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\sdk_editor\\mouth_canine_direction.model3.json",
+      "moc_sha256": "3c9aaccc296f2671e118bdbd47b60f78d8dd9f67044be39b268b252b4d15574c",
+      "runtime_samples": 4024,
+      "runtime_problem_samples": 0,
+      "runtime_poses": 25,
+      "embedded_png_inventory_matches_v9": true,
+      "candidate_directory": "E:\\work\\Programming\\live2D generator\\.local\\cubism_api\\checks\\mouth_directions_batch_01\\canine",
+      "candidate_equality": {
+        "mouth_canine_direction.moc3": true,
+        "mouth_canine_direction.1024/texture_00.png": true
+      },
+      "runtime_evidence": "Inherited explicitly from candidate with byte-identical MOC3 and texture.",
+      "editor_check": "opened_visually_observed_and_saved_in_actual_5.3.04",
+      "user_acceptance": false,
+      "label": "犬牙",
+      "editor_sdk_equality": [
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\sdk_editor\\mouth_canine_direction.moc3",
+          "sha256": "3c9aaccc296f2671e118bdbd47b60f78d8dd9f67044be39b268b252b4d15574c",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\sdk_editor\\mouth_canine_direction.model3.json",
+          "sha256": "5a2817865daf8ec8cdbf99073149a10cbebad27780919ac5816259ec2619f3dd",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\sdk_editor\\mouth_canine_direction.cdi3.json",
+          "sha256": "39dc206ba7bac2fed49b20c5a4930b6334d255c456881159a9c84fc4b371a5c0",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\canine\\sdk_editor\\mouth_canine_direction.1024\\texture_00.png",
+          "sha256": "e3d726970bc056be108ad85ee931dc0e5b497ce1718e26cb34dc3e9a54f9d28c",
+          "bytes_identical_to_checked_candidate": true
+        }
+      ],
+      "editor_observation": "Enlarged A, one restrained canine; full 25 Core captures checked separately.",
+      "embedded_source_checks": [
+        {
+          "slot": "mouth_inner",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\canine\\yaw_p0_pitch_p0\\wide\\raw\\mouth_inner.png",
+          "source_sha256": "b29b9df0949be36c84f3b74f447db813a8b914de457458fb8c2ca3c7f54dc00d",
+          "embedded": "imageFileBuf_3.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "tongue",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\canine\\yaw_p0_pitch_p0\\wide\\raw\\tongue.png",
+          "source_sha256": "9c6d75915f342b69ac5c22957292754b9981025514b22cc7328c8b538f86b0bd",
+          "embedded": "imageFileBuf_2.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "teeth_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\canine\\yaw_p0_pitch_p0\\wide\\raw\\teeth_upper.png",
+          "source_sha256": "51cc6d04ac34dfb5a5e4342a2ca1e11adc92bc6efff538080aaa65b94f1ad10f",
+          "embedded": "imageFileBuf_1.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_lower",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\canine\\yaw_p0_pitch_p0\\wide\\raw\\lip_lower.png",
+          "source_sha256": "21580fe45cc2fa319ab4a2f7ef92a7024e18c35f58331806cb60a57e50d1574d",
+          "embedded": "imageFileBuf_0.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\canine\\yaw_p0_pitch_p0\\wide\\raw\\lip_upper.png",
+          "source_sha256": "ac1dab146d0df5a34bda59aa0aee645824d7bc74aca82fdd4bbffe577821189d",
+          "embedded": "imageFileBuf.png",
+          "rgba_identical": true
+        }
+      ],
+      "source_psd_sha256": "f7dc24356e4d05fe0d0b74b91aa21d9c120eea5bd5ca3319f25a525c82daef17",
+      "center_pose_max_error_pixels": 0.014719963073730469,
+      "center_pose_comparison_samples": 3255,
+      "character_native_skin_coverage": "not_in_this_mouth_only_model"
+    },
+    {
+      "kind": "shark",
+      "cmo3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\mouth_shark_direction.cmo3",
+      "sha256": "74384e88ff2a4ade6273218bc63701e64c76225dcca22eaa761d8695c1816bab",
+      "source_psd": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\mouth_shark_source.psd",
+      "model3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\sdk_editor\\mouth_shark_direction.model3.json",
+      "moc_sha256": "d1f7e788a82e0400ac254f0e053536afa115c0beca17fede9265589b5adf70f4",
+      "runtime_samples": 4024,
+      "runtime_problem_samples": 0,
+      "runtime_poses": 25,
+      "embedded_png_inventory_matches_v9": true,
+      "candidate_directory": "E:\\work\\Programming\\live2D generator\\.local\\cubism_api\\checks\\mouth_directions_batch_01\\shark",
+      "candidate_equality": {
+        "mouth_shark_direction.moc3": true,
+        "mouth_shark_direction.1024/texture_00.png": true
+      },
+      "runtime_evidence": "Inherited explicitly from candidate with byte-identical MOC3 and texture.",
+      "editor_check": "opened_visually_observed_and_saved_in_actual_5.3.04",
+      "user_acceptance": false,
+      "label": "鲨鱼齿",
+      "editor_sdk_equality": [
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\sdk_editor\\mouth_shark_direction.moc3",
+          "sha256": "d1f7e788a82e0400ac254f0e053536afa115c0beca17fede9265589b5adf70f4",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\sdk_editor\\mouth_shark_direction.model3.json",
+          "sha256": "ec785eefbf99fcce674b2347d2a529ead07720a5b55604d4d9e71a5404c74ae0",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\sdk_editor\\mouth_shark_direction.cdi3.json",
+          "sha256": "39dc206ba7bac2fed49b20c5a4930b6334d255c456881159a9c84fc4b371a5c0",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\shark\\sdk_editor\\mouth_shark_direction.1024\\texture_00.png",
+          "sha256": "deaa2e933258abded9f16f49dd8293d4435be891ffa2a49ce6d5754953e07de8",
+          "bytes_identical_to_checked_candidate": true
+        }
+      ],
+      "editor_observation": "Enlarged A; side and diagonal with AngleX≈29.8, AngleY≈19.9, restored both to 0.",
+      "embedded_source_checks": [
+        {
+          "slot": "mouth_inner",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\shark\\yaw_p0_pitch_p0\\wide\\raw\\mouth_inner.png",
+          "source_sha256": "b29b9df0949be36c84f3b74f447db813a8b914de457458fb8c2ca3c7f54dc00d",
+          "embedded": "imageFileBuf_3.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "tongue",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\shark\\yaw_p0_pitch_p0\\wide\\raw\\tongue.png",
+          "source_sha256": "9c6d75915f342b69ac5c22957292754b9981025514b22cc7328c8b538f86b0bd",
+          "embedded": "imageFileBuf_2.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "teeth_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\shark\\yaw_p0_pitch_p0\\wide\\raw\\teeth_upper.png",
+          "source_sha256": "ec8e6f9c3875e3addfc4679d64af97be0f0e7fee7373b00426ffa393d33d02f2",
+          "embedded": "imageFileBuf_1.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_lower",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\shark\\yaw_p0_pitch_p0\\wide\\raw\\lip_lower.png",
+          "source_sha256": "21580fe45cc2fa319ab4a2f7ef92a7024e18c35f58331806cb60a57e50d1574d",
+          "embedded": "imageFileBuf_0.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\shark\\yaw_p0_pitch_p0\\wide\\raw\\lip_upper.png",
+          "source_sha256": "ac1dab146d0df5a34bda59aa0aee645824d7bc74aca82fdd4bbffe577821189d",
+          "embedded": "imageFileBuf.png",
+          "rgba_identical": true
+        }
+      ],
+      "source_psd_sha256": "bd6bdbbd763b51ec057a9ec6dc0ec826b88cc90b0c6bf34aa1b8ec4cad50eb9c",
+      "center_pose_max_error_pixels": 0.014719963073730469,
+      "center_pose_comparison_samples": 3255,
+      "character_native_skin_coverage": "not_in_this_mouth_only_model"
+    },
+    {
+      "kind": "vampire",
+      "cmo3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\mouth_vampire_direction.cmo3",
+      "sha256": "7684bae12d3df616b5d698b6abdb558b668e21bc3da0474d2d6a91c098306767",
+      "source_psd": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\mouth_vampire_source.psd",
+      "model3": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\sdk_editor\\mouth_vampire_direction.model3.json",
+      "moc_sha256": "3c9aaccc296f2671e118bdbd47b60f78d8dd9f67044be39b268b252b4d15574c",
+      "runtime_samples": 4024,
+      "runtime_problem_samples": 0,
+      "runtime_poses": 25,
+      "embedded_png_inventory_matches_v9": true,
+      "candidate_directory": "E:\\work\\Programming\\live2D generator\\.local\\cubism_api\\checks\\mouth_directions_batch_01\\vampire",
+      "candidate_equality": {
+        "mouth_vampire_direction.moc3": true,
+        "mouth_vampire_direction.1024/texture_00.png": true
+      },
+      "runtime_evidence": "Inherited explicitly from candidate with byte-identical MOC3 and texture.",
+      "editor_check": "opened_visually_observed_and_saved_in_actual_5.3.04",
+      "user_acceptance": false,
+      "label": "吸血鬼牙",
+      "editor_sdk_equality": [
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\sdk_editor\\mouth_vampire_direction.moc3",
+          "sha256": "3c9aaccc296f2671e118bdbd47b60f78d8dd9f67044be39b268b252b4d15574c",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\sdk_editor\\mouth_vampire_direction.model3.json",
+          "sha256": "6444cbc746fbb98fbe345a884763ce6a57aa058008f832facbddb915e512b95f",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\sdk_editor\\mouth_vampire_direction.cdi3.json",
+          "sha256": "39dc206ba7bac2fed49b20c5a4930b6334d255c456881159a9c84fc4b371a5c0",
+          "bytes_identical_to_checked_candidate": true
+        },
+        {
+          "path": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v10\\vampire\\sdk_editor\\mouth_vampire_direction.1024\\texture_00.png",
+          "sha256": "78ac52ba210800af9e36d12b7d15efd2c007a721dcddf0bdd00ed7e5cf54c5cf",
+          "bytes_identical_to_checked_candidate": true
+        }
+      ],
+      "editor_observation": "Enlarged A and O, restored A; two restrained canines.",
+      "embedded_source_checks": [
+        {
+          "slot": "mouth_inner",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\vampire\\yaw_p0_pitch_p0\\wide\\raw\\mouth_inner.png",
+          "source_sha256": "b29b9df0949be36c84f3b74f447db813a8b914de457458fb8c2ca3c7f54dc00d",
+          "embedded": "imageFileBuf_3.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "tongue",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\vampire\\yaw_p0_pitch_p0\\wide\\raw\\tongue.png",
+          "source_sha256": "9c6d75915f342b69ac5c22957292754b9981025514b22cc7328c8b538f86b0bd",
+          "embedded": "imageFileBuf_2.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "teeth_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\vampire\\yaw_p0_pitch_p0\\wide\\raw\\teeth_upper.png",
+          "source_sha256": "b5621a00bc9aa4dfc0932bea0be91f4bb2eb1ea7f445a5670c592de19ac21f1a",
+          "embedded": "imageFileBuf_1.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_lower",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\vampire\\yaw_p0_pitch_p0\\wide\\raw\\lip_lower.png",
+          "source_sha256": "21580fe45cc2fa319ab4a2f7ef92a7024e18c35f58331806cb60a57e50d1574d",
+          "embedded": "imageFileBuf_0.png",
+          "rgba_identical": true
+        },
+        {
+          "slot": "lip_upper",
+          "source": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1\\vampire\\yaw_p0_pitch_p0\\wide\\raw\\lip_upper.png",
+          "source_sha256": "ac1dab146d0df5a34bda59aa0aee645824d7bc74aca82fdd4bbffe577821189d",
+          "embedded": "imageFileBuf.png",
+          "rgba_identical": true
+        }
+      ],
+      "source_psd_sha256": "fd3525736cabe21c32cf6135aa446490f32729a73a98f328701a2f921dbec41e",
+      "center_pose_max_error_pixels": 0.014719963073730469,
+      "center_pose_comparison_samples": 3255,
+      "character_native_skin_coverage": "not_in_this_mouth_only_model"
+    }
+  ],
+  "mouth_only": true,
+  "user_acceptance": false,
+  "source_svg_png_artwork_changed": false,
+  "direction_keys": {
+    "ParamAngleX": [
+      -30,
+      0,
+      30
+    ],
+    "ParamAngleY": [
+      -20,
+      0,
+      20
+    ],
+    "yaw": "-ParamAngleX; positive toward image LEFT",
+    "pitch": "ParamAngleY; positive UP"
+  },
+  "total_direction_runtime_samples": 16096,
+  "total_runtime_captured_poses": 100,
+  "total_center_pose_comparisons": 13020,
+  "center_pose_tolerance_document_pixels": 0.02,
+  "evidence_basis": "Candidate files actually evaluated by Core; public files and Editor-saved reexports have byte-identical MOC3 and texture. Captures and numerical evidence are explicitly inherited, not counted as fresh reruns.",
+  "failed_candidate": "E:\\work\\Programming\\live2D generator\\.local\\cubism_api\\checks\\mouth_direction_01\\sdk\\runtime_qa\\runtime_audit.json",
+  "successful_fix": "Angle warps refined to 8x8 Bezier/32x32 fine subdivisions; source ArtMesh topology and pixels unchanged.",
+  "remaining": [
+    "User final artistic judgement",
+    "Character-native skinned closed-mouth coverage and closed microexpressions at final whole-model stage",
+    "Final whole-character rig and runtime acceptance"
+  ],
+  "directional_source_psds": "E:\\work\\Programming\\live2D generator\\output\\mouth_assets\\20261110_mouth_rig_v9\\source_psd",
+  "source_library": "E:\\work\\Programming\\live2D generator\\assets\\mouth_library\\open_mouths_v1",
+  "frozen_document_unchanged_sha256": "1c8f9ba079115bd4d5945449998b29662e4470e6108adeddce3ab4dfadfe185c"
+}

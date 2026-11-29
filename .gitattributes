@@ -6,3 +6,5 @@ RIGGING.md -text
 FROZEN_DOCS.lock.json -text
 FROZEN_TECH_PATH.md -text
 FROZEN_TECH_PATH.lock.json -text
+# Preserve exact byte hashes of generic library assets (SVG/JSON/binaries) across OS checkouts
+assets/library/** -text

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>腮红 · R</title>
+  <desc>Original transparent expression artwork. No base skin, face outline, or third-party artwork.</desc>
+  <defs><radialGradient id="flush" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(-0.055 -.065) scale(1.04 .92)"><stop offset="0" stop-color="#dc496f" stop-opacity="0.53"/><stop offset="0.3" stop-color="#e45479" stop-opacity="0.46"/><stop offset="0.54" stop-color="#eb6384" stop-opacity="0.28"/><stop offset="0.73" stop-color="#f17493" stop-opacity="0.12"/><stop offset="0.91" stop-color="#f5809c" stop-opacity="0.025"/><stop offset="1" stop-color="#f5809c" stop-opacity="0"/></radialGradient></defs>
+  <g transform="translate(188.00 257.00) rotate(1.00) scale(72.96 30.07)"><ellipse cx="0" cy="0" rx="1.16" ry="1.05" fill="url(#flush)"/></g>
+</svg>

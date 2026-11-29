@@ -30,6 +30,6 @@
       "model3": "mouths/rig_v10/vampire/sdk/mouth_vampire_direction.model3.json"
     }
   ],
-  "library_root": "E:\\work\\Programming\\live2D generator\\assets\\library",
+  "library_root": "assets/library",
   "legacy_pointer": "output/mouth_assets/CURRENT_MOUTH_RIG.json"
 }

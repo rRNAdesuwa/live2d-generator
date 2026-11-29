@@ -8,7 +8,7 @@ if (-not $Freeze) {
 }
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = 'E:\work\Programming\live2D generator'
+$projectRoot = Split-Path -Parent $PSScriptRoot
 $freezeNames = @('AGENTS.md', 'TOOL.md', 'LAYER.md', 'RIGGING.md')
 $freezeLockPath = Join-Path $projectRoot 'FROZEN_DOCS.lock.json'
 $freezeRecords = @($freezeNames | ForEach-Object {

@@ -1,0 +1,10 @@
+{
+	"Version": 3,
+	"FileReferences": {
+		"Moc": "mouth_normal_direction.moc3",
+		"Textures": [
+			"mouth_normal_direction.1024/texture_00.png"
+		],
+		"DisplayInfo": "mouth_normal_direction.cdi3.json"
+	}
+}

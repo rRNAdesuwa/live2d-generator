@@ -1,0 +1,388 @@
+{
+  "schema": "live2d-expression-overlay/1",
+  "id": "face-shadow-v1",
+  "label": "黑脸（上半脸暗影）",
+  "created_at": "2026-11-11T17:01:19+09:00",
+  "status": "art_generated",
+  "canvas": [
+    512,
+    512
+  ],
+  "formats": [
+    "svg",
+    "rgba8_srgb_png"
+  ],
+  "authoring": {
+    "method": "项目原创SVG曲线与透明渐变；PNG由对应SVG栅格化。",
+    "source_kind": "prepared_generic_asset",
+    "generator": "tools/build_expression_overlays.py",
+    "generator_sha256": "5005bbdca42c068a62949c77fb8d025871cc51098d9ac1c935f3b7a3b615e7b5",
+    "renderer": "resvg_py 0.5.0",
+    "official_sample_pixels_included": false,
+    "base_skin_included": false
+  },
+  "usage": "项目原创通用透明表情层，供项目内部复用。按方向定位到角色自身脸部，不附底肤、脸形或五官。",
+  "references": [
+    {
+      "url": "https://juku.live2dcs.jp/course/course-74/",
+      "use": "公开课程大纲：准备独立阴影素材，柔化边界并适配头部角度。"
+    },
+    {
+      "url": "https://docs.live2d.com/zh-CHS/cubism-editor-manual/blend-mode/",
+      "use": "正片叠底可压暗下方颜色。"
+    },
+    {
+      "url": "https://docs.live2d.com/zh-CHS/cubism-editor-manual/clipping-mask/",
+      "use": "以对应方向的脸部图形网格ID剪贴表情层。"
+    }
+  ],
+  "direction_convention": {
+    "yaw_positive": "nose toward image LEFT",
+    "pitch_positive": "looking UP",
+    "L_R": "character anatomical left/right; neutral L on image right"
+  },
+  "cubism_integration": {
+    "parameter": {
+      "id": "ParamFaceShadow",
+      "is_official_standard": false,
+      "range": [
+        0,
+        1
+      ],
+      "default_for_this_overlay": 0
+    },
+    "opacity_keys": [
+      {
+        "value": 0,
+        "artmesh_opacity": 0
+      },
+      {
+        "value": 1,
+        "artmesh_opacity": 1
+      }
+    ],
+    "clipping": "本方向的原生脸部皮肤ArtMesh。暗影渐变覆盖面有意留宽，由脸部蒙版收边。",
+    "placement": "独立叠在脸底上、眼眉及其他五官下。按各方向的眼线和颊部锚点定位，随头部变形。",
+    "default_blend": "Normal/Over",
+    "alternate_blend": "Multiply",
+    "optional_line_layers": "单独图层，默认不启用。",
+    "scope": "素材与接入建议；未绑定到任何角色。"
+  },
+  "sets": [
+    {
+      "direction": "yaw_m30_pitch_m20",
+      "yaw": -30,
+      "pitch": -20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            242.0,
+            91.0
+          ],
+          [
+            271.0,
+            351.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_m30_pitch_m20/raw/face_shadow.svg",
+          "png": "yaw_m30_pitch_m20/raw/face_shadow.png",
+          "svg_sha256": "df0b8e8e5a0efacad953259ea0085662ffe24b87b9c653a096cf29933f3e3938",
+          "sha256": "5e1092fd6b1ee8f2c9056c60ee5b7105aa881cd7dd369e89c22e3b038e9b7092"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_m30_pitch_m20/raw/gloom_lines.svg",
+          "png": "yaw_m30_pitch_m20/raw/gloom_lines.png",
+          "svg_sha256": "091d9a4cb66cccd2004a244c4ba5a45ce9e3d6b1bac84e1f279a86b1995160de",
+          "sha256": "e9af800bf3c8adf47a15ff53567e1d7a3167827427069ddb00103c05e2e55d84"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_m20",
+      "yaw": 0,
+      "pitch": -20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            256.0,
+            91.0
+          ],
+          [
+            256.0,
+            351.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p0_pitch_m20/raw/face_shadow.svg",
+          "png": "yaw_p0_pitch_m20/raw/face_shadow.png",
+          "svg_sha256": "0819ba82392ea99f32201411d09ff0408f2f2c9543f23cc9052c0d3b14e892d0",
+          "sha256": "b939176ac4505d1a60b06bbb5fd399e5e00898d57220cb683c96ef11cff8601a"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p0_pitch_m20/raw/gloom_lines.svg",
+          "png": "yaw_p0_pitch_m20/raw/gloom_lines.png",
+          "svg_sha256": "195201a99f69960b71b976bc84561abe000a0683d6abbcf2c685726b17921837",
+          "sha256": "a0469bc14e3b683fe2b3e6c3946b74cdc4ed5853bf8c43d537436e97ee911328"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_m20",
+      "yaw": 30,
+      "pitch": -20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            270.0,
+            91.0
+          ],
+          [
+            241.0,
+            351.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p30_pitch_m20/raw/face_shadow.svg",
+          "png": "yaw_p30_pitch_m20/raw/face_shadow.png",
+          "svg_sha256": "e2c854306a4a5f99834fc2398d3397f707a11146484e1ec7b3462da321871918",
+          "sha256": "239418792a3b6079a101f7279f514fc838d7a84e2719c52834152a7dccae61ca"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p30_pitch_m20/raw/gloom_lines.svg",
+          "png": "yaw_p30_pitch_m20/raw/gloom_lines.png",
+          "svg_sha256": "2f1d3dd062df00ac84ed4bd42fbe384e7ffd60cc68a01c3aa23e60ce4595450d",
+          "sha256": "3b45efab4b369c3c905c2f61aa3c629d3ecf5a0401859c370162d516f4797758"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_m30_pitch_p0",
+      "yaw": -30,
+      "pitch": 0,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            242.0,
+            66.0
+          ],
+          [
+            271.0,
+            323.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p0/raw/face_shadow.svg",
+          "png": "yaw_m30_pitch_p0/raw/face_shadow.png",
+          "svg_sha256": "e75ba9bdca728092768c009354189ecac5f492af5d4f6d17e87512df2ff3988e",
+          "sha256": "0bcf609dd8bf37248dedc84d2d270a0e790451bdba8acaded713fb500fc58cb0"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p0/raw/gloom_lines.svg",
+          "png": "yaw_m30_pitch_p0/raw/gloom_lines.png",
+          "svg_sha256": "a0a4abd8da33e03d9d67bff5048f8c18065250bfb5c9c027f9fe0feaf83969fa",
+          "sha256": "69b224e43886a487c51e2e86f86717cc91562bd4e1178ca8d157fcc22b51a3e9"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_p0",
+      "yaw": 0,
+      "pitch": 0,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            256.0,
+            66.0
+          ],
+          [
+            256.0,
+            323.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p0/raw/face_shadow.svg",
+          "png": "yaw_p0_pitch_p0/raw/face_shadow.png",
+          "svg_sha256": "8e9baee47c789b392dc596a79d141b16654d0bb215cd62bf1f44a87c68f2371f",
+          "sha256": "4314a9a9518a7c8888f776c85f1829c4e93126e22534a0a86d5a74bba4ceab2a"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p0/raw/gloom_lines.svg",
+          "png": "yaw_p0_pitch_p0/raw/gloom_lines.png",
+          "svg_sha256": "03dcc93930a3fa767b6799f7b62651b3ecfde159745a026000df350e71305cfc",
+          "sha256": "7a9a3f57d3109872db99efe29e4a053ac3518ccf0451c968a361fad6962c7407"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_p0",
+      "yaw": 30,
+      "pitch": 0,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            270.0,
+            66.0
+          ],
+          [
+            241.0,
+            323.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p0/raw/face_shadow.svg",
+          "png": "yaw_p30_pitch_p0/raw/face_shadow.png",
+          "svg_sha256": "f72d8ec6d256cd16b14309bf8aec34c5d8844fea78093bcbf2d589eba91936b3",
+          "sha256": "b47d7ac184d300f5680906f36cf0b77bfbfde295e39fbb32f8dbfa30e2380dec"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p0/raw/gloom_lines.svg",
+          "png": "yaw_p30_pitch_p0/raw/gloom_lines.png",
+          "svg_sha256": "92ffeda1de7e0102ddbc4c44f286009c1b36d9ebd938935fad92fb005667f4f7",
+          "sha256": "822db7e086763804483a52c54bf3642a237413494e8a80b297247dfd25be3a0b"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_m30_pitch_p20",
+      "yaw": -30,
+      "pitch": 20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            242.0,
+            41.0
+          ],
+          [
+            271.0,
+            295.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_m30_pitch_p20/raw/face_shadow.svg",
+          "png": "yaw_m30_pitch_p20/raw/face_shadow.png",
+          "svg_sha256": "73d691fc9b6204b0e9968b1b8cb7f3481e5fc2349c6d7492dd2dfb9d1b376466",
+          "sha256": "b4557c1ac874905e9d1c79ebde7f073d5718c023185be89f3d5edd8ba661fe47"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_m30_pitch_p20/raw/gloom_lines.svg",
+          "png": "yaw_m30_pitch_p20/raw/gloom_lines.png",
+          "svg_sha256": "c422891871d3d34e91e21ff5854c3cca706ea095d0675d02fdaab908781cc99c",
+          "sha256": "aecb8bc50c6ddf5f4caebc81b39a80e0a841300cb6f10ed5e4c33cbf5af2f554"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p0_pitch_p20",
+      "yaw": 0,
+      "pitch": 20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            256.0,
+            41.0
+          ],
+          [
+            256.0,
+            295.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p0_pitch_p20/raw/face_shadow.svg",
+          "png": "yaw_p0_pitch_p20/raw/face_shadow.png",
+          "svg_sha256": "bd87efd59b37e22483d01819adc0dd077afd7bde22f9a832998c04b86a3529ec",
+          "sha256": "c8ea4fd35b2090e529a765c2001fc0fa14f7b3e55af7ac2eb5a9f2a5c7b88ab5"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p0_pitch_p20/raw/gloom_lines.svg",
+          "png": "yaw_p0_pitch_p20/raw/gloom_lines.png",
+          "svg_sha256": "1ae511bc3fb0e25e383135301940dfe01ab5db4f0cf4126cfe023f7c9d8bc8e0",
+          "sha256": "8915c879407e336baa0b1380a1d723dac090f566d65e20b5d405c87ba0bb18cf"
+        }
+      ]
+    },
+    {
+      "direction": "yaw_p30_pitch_p20",
+      "yaw": 30,
+      "pitch": 20,
+      "nominal_anchors": {
+        "gradient_axis": [
+          [
+            270.0,
+            41.0
+          ],
+          [
+            241.0,
+            295.0
+          ]
+        ]
+      },
+      "parts_bottom_to_top": [
+        {
+          "slot": "face_shadow",
+          "optional": false,
+          "svg": "yaw_p30_pitch_p20/raw/face_shadow.svg",
+          "png": "yaw_p30_pitch_p20/raw/face_shadow.png",
+          "svg_sha256": "6bb6be62e87babd8420aa3aaeb16a96f97860fd378fca47e6b08ac3df3621158",
+          "sha256": "ec6f1ec3fb52c875cc26e044a7980136522d772721a8d1f2a99fe27b0a6dd4f8"
+        },
+        {
+          "slot": "gloom_lines",
+          "optional": true,
+          "svg": "yaw_p30_pitch_p20/raw/gloom_lines.svg",
+          "png": "yaw_p30_pitch_p20/raw/gloom_lines.png",
+          "svg_sha256": "60ffba9ac71f8846e5dca0070050f2de945a42c1682ce0feb02ceb1c0fc2de09",
+          "sha256": "1d2a651f857d6b97eae0b3482117fc55d9592952d72bb613fd5816e4b41ae762"
+        }
+      ]
+    }
+  ]
+}

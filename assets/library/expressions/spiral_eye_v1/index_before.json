@@ -1,0 +1,126 @@
+{
+  "schema": "live2d-asset-library/1",
+  "status": "active",
+  "assets": [
+    {
+      "id": "mouth-art-v1",
+      "path": "mouths/art_v1",
+      "types": [
+        "normal",
+        "canine",
+        "shark",
+        "vampire"
+      ],
+      "directions_per_type": 9,
+      "states": [
+        "small",
+        "medium",
+        "wide"
+      ],
+      "usage": "Project-authored SVG assets; user-authorized project use. No separate public redistribution licence was supplied. Preserve provenance; no skin or default lower teeth.",
+      "source_manifest": "mouths/art_v1/manifest.json"
+    },
+    {
+      "id": "mouth-rig-v10",
+      "path": "mouths/rig_v10",
+      "models": [
+        {
+          "kind": "normal",
+          "cmo3": "mouths/rig_v10/normal/mouth_normal_direction.cmo3",
+          "cmo3_sha256": "b91b4285ed3d03675040f930398994e2bca99def95e076a3ee2380b172ae78e8",
+          "psd": "mouths/rig_v10/normal/mouth_normal_source.psd",
+          "model3": "mouths/rig_v10/normal/sdk/mouth_normal_direction.model3.json"
+        },
+        {
+          "kind": "canine",
+          "cmo3": "mouths/rig_v10/canine/mouth_canine_direction.cmo3",
+          "cmo3_sha256": "1c9abf2369f75bbb4852bcb0fb2391d1aa7e577060ed0db5a9767cd32455fcce",
+          "psd": "mouths/rig_v10/canine/mouth_canine_source.psd",
+          "model3": "mouths/rig_v10/canine/sdk/mouth_canine_direction.model3.json"
+        },
+        {
+          "kind": "shark",
+          "cmo3": "mouths/rig_v10/shark/mouth_shark_direction.cmo3",
+          "cmo3_sha256": "74384e88ff2a4ade6273218bc63701e64c76225dcca22eaa761d8695c1816bab",
+          "psd": "mouths/rig_v10/shark/mouth_shark_source.psd",
+          "model3": "mouths/rig_v10/shark/sdk/mouth_shark_direction.model3.json"
+        },
+        {
+          "kind": "vampire",
+          "cmo3": "mouths/rig_v10/vampire/mouth_vampire_direction.cmo3",
+          "cmo3_sha256": "7684bae12d3df616b5d698b6abdb558b668e21bc3da0474d2d6a91c098306767",
+          "psd": "mouths/rig_v10/vampire/mouth_vampire_source.psd",
+          "model3": "mouths/rig_v10/vampire/sdk/mouth_vampire_direction.model3.json"
+        }
+      ],
+      "character_skin_closure_included": false,
+      "user_full_art_acceptance": false
+    },
+    {
+      "id": "mouth-source-psd-9views",
+      "path": "mouths/source_psd_9views",
+      "count": 36
+    },
+    {
+      "id": "mouth-front-template-v9",
+      "path": "mouths/front_template_v9",
+      "purpose": "Rebuild template, not current display rig"
+    },
+    {
+      "id": "character-rig-template-03",
+      "path": "rig_templates/character_03",
+      "scope": "Existing character only; not a generic skeleton or proof of newly requested motion limits"
+    },
+    {
+      "id": "face-shadow-v1",
+      "label": "黑脸（上半脸暗影）",
+      "category": "expression_overlay",
+      "path": "expressions/face_shadow_v1",
+      "directions_per_type": 9,
+      "canvas": [
+        512,
+        512
+      ],
+      "formats": [
+        "svg",
+        "png"
+      ],
+      "source_kind": "prepared_generic_asset",
+      "usage": "项目原创通用透明表情层，供项目内部复用。按方向定位到角色自身脸部，不附底肤、脸形或五官。",
+      "source_manifest": "expressions/face_shadow_v1/manifest.json"
+    },
+    {
+      "id": "cheek-blush-v1",
+      "label": "腮红",
+      "category": "expression_overlay",
+      "path": "expressions/cheek_blush_v1",
+      "directions_per_type": 9,
+      "canvas": [
+        512,
+        512
+      ],
+      "formats": [
+        "svg",
+        "png"
+      ],
+      "source_kind": "prepared_generic_asset",
+      "usage": "项目原创通用透明表情层，供项目内部复用。按方向定位到角色自身脸部，不附底肤、脸形或五官。",
+      "source_manifest": "expressions/cheek_blush_v1/manifest.json"
+    }
+  ],
+  "mouth_stack_bottom_to_top": [
+    "mouth_inner",
+    "tongue",
+    "teeth_upper",
+    "lip_lower",
+    "lip_upper"
+  ],
+  "historical_path_aliases": {
+    "assets/mouth_library/open_mouths_v1": "assets/library/mouths/art_v1",
+    "output/mouth_assets/20261110_mouth_rig_v10": "assets/library/mouths/rig_v10",
+    "output/mouth_assets/20261110_mouth_rig_v9/source_psd": "assets/library/mouths/source_psd_9views",
+    ".local/rigging_runs/20261110_character_03": "assets/library/rig_templates/character_03"
+  },
+  "alias_note": "Historical source records preserve original paths/hashes. These aliases describe relocation, not newly executed QA. rig_v10 sdk_editor files are now in sdk.",
+  "selection_entry": "config/select_asset.py"
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>黑脸 · 上半脸暗影</title>
+  <desc>Original transparent expression artwork. No base skin, face outline, or third-party artwork.</desc>
+  <defs><linearGradient id="shadow" gradientUnits="userSpaceOnUse" x1="270.00" y1="91.00" x2="241.00" y2="351.00"><stop offset="0" stop-color="#191727" stop-opacity="0.92"/><stop offset="0.28" stop-color="#1c192c" stop-opacity="0.89"/><stop offset="0.48" stop-color="#211d33" stop-opacity="0.76"/><stop offset="0.65" stop-color="#27233b" stop-opacity="0.51"/><stop offset="0.8" stop-color="#302a43" stop-opacity="0.23"/><stop offset="0.92" stop-color="#382e4a" stop-opacity="0.055"/><stop offset="1" stop-color="#382e4a" stop-opacity="0"/></linearGradient></defs>
+  <rect width="512" height="512" fill="url(#shadow)"/>
+</svg>
