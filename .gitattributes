@@ -1,0 +1,8 @@
+# Preserve exact byte-for-byte SHA-256 of frozen specification documents and locks across OS checkouts
+AGENTS.md -text
+TOOL.md -text
+LAYER.md -text
+RIGGING.md -text
+FROZEN_DOCS.lock.json -text
+FROZEN_TECH_PATH.md -text
+FROZEN_TECH_PATH.lock.json -text
