@@ -9,7 +9,7 @@ Windows x64 源码工程。输入一张角色参考图，默认用 **Qwen Image 
 Qwen 生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
 
 **核心取材边界：**
-- **已支持戴帽子角色（自定义头框 + Prompt 补拆，不再需要删帽子）**：SeeThrough 默认整图拆层的 `src_head.png` 只按头部外扩 20%，大帽檐/尖顶帽会被裁掉导致 `headwear` 为空；现在正面立绘完整保留原帽，遇到默认拆层裁帽时直接用 [tools/refine_head_hat.py](tools/refine_head_hat.py)（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义头框 `crop_xyxy` + `headwear_prompt` 补跑 Group 1，宽檐/深帽再按原生深度拆为 `hat_front`（压前发前）与 `hat_lining`（压后发后），**严禁为帽子反复刷 Qwen**。
+- **已支持戴帽子角色**：SeeThrough 默认整图拆层的 `src_head.png` 只按头部外扩 20%，大帽檐/尖顶帽会被裁掉导致 `headwear` 为空；现在正面立绘完整保留原帽，遇到默认拆层裁帽时直接用 [tools/refine_head_hat.py](tools/refine_head_hat.py)（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义头框 `crop_xyxy` + `headwear_prompt` 补跑 Group 1，宽檐/深帽再按原生深度拆为 `hat_front`（压前发前）与 `hat_lining`（压后发后），**严禁为帽子反复刷 Qwen**。扎啤大肥鱼误我好事😡😡😡
 - **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。（傻逼大肥鱼为了一顶帽子返工19次烧了我37min的额度真屋檐了）
 
 ---
@@ -258,3 +258,5 @@ $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 第三方软件、模型权重与原始角色的授权及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。个人输入图、工程文件、凭据与本机日志默认已被 `.gitignore` 排除，请自行妥善保管。
 
 其实gpt比肥鱼干的好多了，但是不是所有人都有gpt。国模，隐忍，，，
+
+为什么ds已经性价比很低了而且做的烂还要用大肥鱼？因为我是d考子。亿万鲸子必须隐忍。。。
