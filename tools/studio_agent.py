@@ -1093,6 +1093,81 @@ def _call_deepseek_chat(
     raise last_exc or RuntimeError('LLM API request failed')
 
 
+def _kill_process_tree(pid: int) -> bool:
+    """Force-kill a process AND its entire child/grandchild process tree (handles Windows venv stubs)."""
+    if not pid or pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        if os.name == 'nt':
+            r = subprocess.run(
+                ['taskkill', '/F', '/T', '/PID', str(int(pid))],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+            return r.returncode == 0
+        else:
+            import signal
+            os.kill(int(pid), signal.SIGKILL)
+            return True
+    except Exception:
+        return False
+
+
+def _kill_worker_descendants(target_projects: set[str] | None = None) -> list[int]:
+    """Find and kill any worker subprocesses spawned by this server or belonging to target_projects."""
+    killed: list[int] = []
+    if os.name != 'nt':
+        return killed
+    my_pid = os.getpid()
+    proj_list = [p for p in (target_projects or set()) if p]
+    ps_script = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        f"$myPid={my_pid}; "
+        "$tools='psd_workflow|hf_zerogpu|hf_gradio|refine_head_hat|upgrade_seethrough_hires|run_seethrough|cubism_|bind_|auto_rig_pipeline'; "
+        "Get-CimInstance Win32_Process | ForEach-Object { "
+        "  $pid0=$_.ProcessId; $ppid=$_.ParentProcessId; $cmd=$_.CommandLine; "
+        "  if ($pid0 -eq $myPid -or $pid0 -eq $PID) { return } "
+        "  if ($cmd -match 'web_preview\\.py|start\\.py') { return } "
+        "  if ($ppid -eq $myPid -or ($cmd -match $tools)) { "
+        "    Write-Output ($pid0.ToString() + '|' + ($cmd -replace '[\\r\\n]+',' ')) "
+        "  } "
+        "}"
+    )
+    try:
+        r = subprocess.run(
+            ['powershell', '-NoProfile', '-Command', ps_script],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=10,
+        )
+        for line in (r.stdout or '').splitlines():
+            if '|' not in line:
+                continue
+            pid_s, cmd_s = line.split('|', 1)
+            if not pid_s.strip().isdigit():
+                continue
+            pid_i = int(pid_s.strip())
+            if pid_i == my_pid:
+                continue
+            # Always kill direct worker tool processes; if target_projects specified, allow matching project or direct children
+            if proj_list:
+                matches_proj = any(
+                    (f'\\{p}\\' in cmd_s or f'/{p}/' in cmd_s or cmd_s.endswith(f'\\{p}') or cmd_s.endswith(f'/{p}') or f' {p} ' in cmd_s or f'"{p}"' in cmd_s)
+                    for p in proj_list
+                )
+                is_direct_tool = any(tok in cmd_s for tok in ('psd_workflow', 'hf_zerogpu', 'hf_gradio', 'refine_head_hat', 'upgrade_seethrough_hires', 'run_seethrough', 'cubism_', 'bind_', 'auto_rig_pipeline'))
+                if not (matches_proj or is_direct_tool):
+                    continue
+            if _kill_process_tree(pid_i):
+                killed.append(pid_i)
+    except Exception:
+        pass
+    return killed
+
+
 class JobRunner:
     """Runs generation and DeepSeek-driven autonomous split -> QA/fix -> PSD -> Cubism rigging -> verify pipeline."""
 
@@ -1123,6 +1198,7 @@ class JobRunner:
         target_projects: set[str] = set()
         if project:
             target_projects.add(project)
+        killed_pids: list[int] = []
         with self._lock:
             targets = []
             if job_id and job_id in self.jobs:
@@ -1135,9 +1211,9 @@ class JobRunner:
                 jid = rec.get('job_id') or ''
                 rec['cancelled'] = True
                 rec['status'] = 'stopped'
-                rec['step_detail'] = '⏹ 已由用户暂停/停止当前步骤，正在同步暂停云端 GPU 停止计费…'
+                rec['step_detail'] = '⏹ 已由用户暂停/停止当前步骤，正在终止子进程树并暂停云端 GPU 停止计费…'
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-                rec['logs'].append('[Studio] ⏹ 用户点击停止按钮，已终止当前任务。')
+                rec['logs'].append('[Studio] ⏹ 用户点击停止按钮，正在强杀任务子进程树…')
                 for s in (rec.get('steps') or []):
                     if s.get('status') == 'running':
                         s['status'] = 'pending'
@@ -1146,14 +1222,23 @@ class JobRunner:
                     target_projects.add(rec['project'])
                 proc = self._active_procs.pop(jid, None)
                 if proc is not None and proc.poll() is None:
-                    try:
-                        proc.terminate()
-                    except Exception:
-                        pass
+                    if _kill_process_tree(proc.pid):
+                        killed_pids.append(proc.pid)
                     try:
                         proc.kill()
                     except Exception:
                         pass
+
+        # Also sweep any child/grandchild worker processes spawned inside auto_rig_pipeline / venv stubs
+        extra_killed = _kill_worker_descendants(target_projects)
+        for pid_i in extra_killed:
+            if pid_i not in killed_pids:
+                killed_pids.append(pid_i)
+        if killed_pids:
+            with self._lock:
+                for jid in stopped_ids:
+                    if jid in self.jobs:
+                        self.jobs[jid]['logs'].append(f'[Studio] 已终止关联进程树 PID: {killed_pids}')
 
         # Persist stopped status to disk so page refresh won't re-enter zombie polling
         for proj in target_projects:
@@ -1188,7 +1273,7 @@ class JobRunner:
                 pass
 
         threading.Thread(target=_pause_hf_bg, daemon=True).start()
-        return {'ok': True, 'stopped_jobs': stopped_ids, 'projects': sorted(target_projects)}
+        return {'ok': True, 'stopped_jobs': stopped_ids, 'killed_pids': killed_pids, 'projects': sorted(target_projects)}
 
     def run_sync(self, args: list[str], extra_env: dict | None = None) -> dict:
         env = os.environ.copy()

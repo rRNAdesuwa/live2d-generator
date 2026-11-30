@@ -1113,12 +1113,13 @@ $('#btnStopJob').onclick = async () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ job_id: curJob, project: studioState.activeProject }),
     }).then(r => r.json());
-    $('#pipeDetailBanner').textContent = '⏹ 已暂停/停止当前步骤，并已同步暂停云端 GPU 停止计费。你可以自由选择任意历史版本放行或修图。';
+    const killedMsg = (res.killed_pids && res.killed_pids.length) ? `（已强杀进程树 PID: ${res.killed_pids.join(', ')}）` : '';
+    $('#pipeDetailBanner').textContent = `⏹ 已暂停/停止当前步骤${killedMsg}，并已同步暂停云端 GPU 停止计费。你可以自由选择任意历史版本放行或修图。`;
     $('#pipePhaseBadge').className = 'badge warn';
     $('#pipePhaseBadge').textContent = '已暂停';
     $('#jobStatusBadge').className = 'badge warn';
     $('#jobStatusBadge').textContent = '已暂停';
-    appendStudioLog('⏹ 已停止当前步骤并暂停云端 GPU。');
+    appendStudioLog(`⏹ 已停止当前步骤${killedMsg}并暂停云端 GPU。`);
     if (studioState.activeProject) await loadProjectStatus(studioState.activeProject);
   } catch (err) {
     appendStudioLog('停止任务异常: ' + err.message);
