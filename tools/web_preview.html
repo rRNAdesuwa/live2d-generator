@@ -241,11 +241,11 @@ canvas#view:active { cursor: grabbing; }
             <div class="row" style="margin-bottom:6px;">
               <label>推理用卡</label>
               <select id="selComputeBackend">
-                <option value="hf_l40s">HF 专享 L40S（推荐，推完自动暂停）</option>
-                <option value="hf_a10g">HF 专享 A10G Large（24GB，推完自动暂停）</option>
-                <option value="hf_a100">HF 专享 A100 Large（80GB，推完自动暂停）</option>
+                <option value="local" selected>本机显卡（Local GPU · 默认免费）</option>
                 <option value="hf_zerogpu">HF ZeroGPU（使用每日免费额度）</option>
-                <option value="local">本机显卡（Local GPU）</option>
+                <option value="hf_a10g">HF 专享 A10G Large（24GB · 付费按分钟，推完暂停）</option>
+                <option value="hf_l40s">HF 专享 L40S（48GB · 付费按分钟，推完暂停）</option>
+                <option value="hf_a100">HF 专享 A100 Large（80GB · 付费按分钟，推完暂停）</option>
               </select>
             </div>
             <div id="zeroGpuQuotaBox" style="font-size:11px;color:var(--muted);background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:7px;padding:6px 8px;">

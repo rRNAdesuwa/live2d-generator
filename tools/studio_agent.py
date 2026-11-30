@@ -81,7 +81,7 @@ def get_env_status() -> dict:
             hf_cached = bool(get_token())
         except Exception:
             hf_cached = False
-    hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'hf_l40s'
+    hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'local'
     return {
         'env_file_exists': ENV_FILE.is_file(),
         'agent_api_base': api_base,
@@ -1378,7 +1378,7 @@ class JobRunner:
             env = os.environ.copy()
             if extra_env:
                 env.update({k: str(v) for k, v in extra_env.items() if v is not None})
-            hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'hf_l40s').strip().lower()
+            hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
             use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
             try:
                 if kind == 'generate' and compose_prompt_opts:
@@ -1670,7 +1670,7 @@ class JobRunner:
 
         st = get_project_status(project)
         attempt = int(st.get('current_attempt', 1))
-        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'hf_l40s').strip().lower()
+        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
         use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
         log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={"HF-L40S" if use_hf else "local"})')
 

@@ -442,7 +442,7 @@ def start_server(
                         args += ['--no-user-approval']
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
-                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     r1 = runner.run_sync(args, extra_env=extra_env)
                     if not r1['ok']:
@@ -499,7 +499,7 @@ def start_server(
                     gen_mode = plan_d.get('gen_mode') or 'default'
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
-                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
 
                     compose_opts = None
@@ -548,7 +548,7 @@ def start_server(
                     if payload.get('auto_pipeline', True):
                         compute_backend = (payload.get('compute_backend') or '').strip()
                         if not compute_backend:
-                            compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                            compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                         extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                         job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                         out['job_id'] = job['job_id']
@@ -610,7 +610,7 @@ def start_server(
                                 }
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
-                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     job = runner.start_async(
                         'generate',
@@ -651,7 +651,7 @@ def start_server(
                             return
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
-                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id']})

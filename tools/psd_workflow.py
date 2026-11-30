@@ -653,16 +653,13 @@ def revise_image(
     }, ensure_ascii=False))
     return draft
 def _use_hf_zerogpu(stage):
-    """Route to HF GPU Space (l40sx1 / a10g-large / a100-large / zero-a10g) unless explicitly set to `local`."""
+    """Default to local GPU (free) unless LIVE2D_HF_BACKEND explicitly selects an HF GPU backend."""
     backend = os.getenv('LIVE2D_HF_BACKEND', '').strip().lower()
-    if backend in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
+    if backend in ('', 'local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
         return False
-    if backend in ('', 'hf_l40s', 'l40s', 'l40sx1', 'hf_a10g', 'a10g', 'a10g-large', 'hf_a100', 'a100', 'a100-large', 'hf_zerogpu', 'zerogpu', 'zero-a10g', 'hf', 'gradio', 'hf-space'):
+    if backend in ('hf_l40s', 'l40s', 'l40sx1', 'hf_a10g', 'a10g', 'a10g-large', 'hf_a100', 'a100', 'a100-large', 'hf_zerogpu', 'zerogpu', 'zero-a10g', 'hf', 'gradio', 'hf-space'):
         return True
-    env_key = 'LIVE2D_HF_QWEN_SPACE' if stage == 'qwen' else 'LIVE2D_HF_SEETHROUGH_SPACE'
-    if os.getenv(env_key, '').strip():
-        return True
-    return True
+    return False
 
 
 def _max_attempts_limit(plan):
