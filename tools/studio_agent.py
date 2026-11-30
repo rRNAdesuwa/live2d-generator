@@ -533,15 +533,50 @@ def compose_qwen_prompt_with_ds(
     revision_notes: str = '',
     prev_image: Path | None = None,
     project: str | Path | None = None,
+    edit_mode: bool = False,
 ) -> dict:
     """Have multimodal DeepSeek (deepseek-flash) look at the reference image and write a clean,
     character-accurate orthographic Live2D Qwen prompt with ZERO irrelevant accessory priming.
+    When edit_mode=True and prev_image is provided, writes a concise surgical in-place image-edit prompt
+    targeting prev_image directly so Qwen preserves pose/face/hair/background with minimal randomness.
     """
     api_base, api_key, model = _get_agent_credentials()
     if not api_key:
         return {'ok': False, 'error': 'LIVE2D_AGENT_API_KEY not set'}
 
     w, h = canvas
+    if edit_mode and prev_image and prev_image.is_file():
+        sys_msg = (
+            "你是精准的 Qwen 图像局部编辑提示词专家。注意：Qwen 本次接收的**直接输入底图就是【待编辑的当前立绘】**，"
+            "不是从头重新生成！请严格遵循【精准局部图像编辑】原则编写一段简短清晰的中文编辑指令（90～180字）：\n"
+            "1. 开头必须固定锁死底图：“直接编辑这张正面全身立绘，严格保持当前画面中角色的脸型五官、眼睛、发型发饰、站姿构图、手势、画风光照与纯浅灰背景完全不变，只执行以下局部修改：”；\n"
+            "2. 把用户的每一条修改意见精准、克制、正向地翻译成清晰的视觉局部修改指令（例如调整裙长到小腿一半、加大围裙覆盖面积、微调服装颜色与原参考图一致等）；\n"
+            "3. 若用户提到了“颜色一致性/原图某细节”，你可对照【原始参考图】把具体准确的颜色或细节写清，但**绝不**改动用户未提及的部位，更**严禁**加入“重新生成/取消浴缸/头身比/泡泡袖/发箍/帽子”等重画型或负向诱导词；\n"
+            f"4. 末尾固定：保持宽{w}高{h}像素（{w}x{h}）的完整正面全身立绘构图不变。\n"
+            "5. 只输出最终中文编辑指令正文，不要任何 Markdown 或解释。"
+        )
+        user_content: list[dict] = [
+            {'type': 'text', 'text': f'用户的局部修改要求：【{revision_notes or user_notes}】\n请针对下方【待编辑的当前立绘】编写精准的局部图像编辑提示词（可参考【原始参考图】核对原设颜色与细节）。'},
+            {'type': 'text', 'text': '【待编辑的当前立绘（Qwen 直接在此图上做局部编辑）】'},
+            {'type': 'image_url', 'image_url': {'url': _encode_image_data_url(prev_image, max_side=1024)}},
+        ]
+        if ref_image and ref_image.is_file():
+            user_content.append({'type': 'text', 'text': '【原始参考图（仅用于核对原设配色/服装细节，不改变当前立绘站姿）】'})
+            user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(ref_image, max_side=832)}})
+        resp = _call_deepseek_chat(
+            [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_content}],
+            tools=[],
+            api_base=api_base,
+            api_key=api_key,
+            model=model,
+            project=project,
+            stage='compose_edit_prompt',
+        )
+        msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
+        prompt_text = (msg.get('content') or '').strip()
+        if not prompt_text:
+            return {'ok': False, 'error': 'API returned empty edit prompt'}
+        return {'ok': True, 'model': model, 'prompt': prompt_text}
     sys_msg = (
         "你是 Live2D 图像编辑提示词专家。Qwen 图像编辑模型本身能直接看到高清参考图，你编写的中文提示词必须遵循"
         "【强锚定参考图 + 最小增量修改（Minimal-Delta）】原则：只写「需要改变的姿态/镜头/去背景/比例/五指」，"
@@ -1302,6 +1337,7 @@ class JobRunner:
                                 revision_notes=rev_notes,
                                 prev_image=prev_img if (prev_img and prev_img.is_file()) else None,
                                 project=run_dir,
+                                edit_mode=bool(compose_prompt_opts.get('edit_mode')),
                             )
                             if ds_p.get('ok') and ds_p.get('prompt'):
                                 plan_d['jobs'][0]['prompt'] = ds_p['prompt']

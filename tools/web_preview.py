@@ -517,14 +517,17 @@ def start_server(
                         rev_args += ['--append', payload['append']]
                     if payload.get('seed') not in (None, ''):
                         rev_args += ['--seed', str(int(payload['seed']))]
+                    if payload.get('base_attempt') not in (None, ''):
+                        rev_args += ['--base-attempt', str(int(payload['base_attempt']))]
+                    if payload.get('from_scratch') is True:
+                        rev_args += ['--from-scratch']
                     if payload.get('new_input'):
                         rev_args += ['--input', payload['new_input']]
                     r1 = runner.run_sync(rev_args)
                     if not r1['ok']:
                         self._send_json(400, {'ok': False, 'error': r1['stderr'] or r1['stdout']})
                         return
-                    # When user enters revision guidance (without manual raw prefix/append), let the configured API model
-                    # cleanly synthesize a conflict-free prompt strictly following the user's guidance in Step 1.
+                    # In-place image-edit mode: synthesize a short surgical edit prompt targeting the selected attempt PNG
                     compose_opts = None
                     if not payload.get('prefix') and not payload.get('append'):
                         run_p = WORKSPACE / project
@@ -533,24 +536,22 @@ def start_server(
                             plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
                             if plan_d.get('gen_mode') != 'direct':
                                 ref_img = run_p / 'raw/config/qwen_reference.png'
-                                cur_att = int(plan_d['jobs'][0].get('attempt', 2))
-                                # Prefer the user-selected base_attempt as visual context; fallback to latest previous PNG
-                                prev_img = None
-                                vdir = run_p / 'raw/generated/base_open'
-                                sel_base = payload.get('base_attempt')
-                                if sel_base not in (None, '') and vdir.is_dir():
-                                    cand = vdir / f'a{int(sel_base):02d}/qwen.png'
-                                    if cand.is_file():
-                                        prev_img = cand
-                                if prev_img is None and vdir.is_dir():
-                                    for adir in sorted(vdir.glob('a*'), reverse=True):
-                                        if adir.is_dir() and adir.name[1:].isdigit() and int(adir.name[1:]) < cur_att and (adir / 'qwen.png').is_file():
-                                            prev_img = adir / 'qwen.png'
-                                            break
+                                cur_job = plan_d['jobs'][0]
+                                prev_img = (run_p / cur_job['edit_source']) if cur_job.get('edit_source') else None
+                                if not (prev_img and prev_img.is_file()):
+                                    prev_img = None
+                                    vdir = run_p / 'raw/generated/base_open'
+                                    cur_att = int(cur_job.get('attempt', 2))
+                                    if vdir.is_dir():
+                                        for adir in sorted(vdir.glob('a*'), reverse=True):
+                                            if adir.is_dir() and adir.name[1:].isdigit() and int(adir.name[1:]) < cur_att and (adir / 'qwen.png').is_file():
+                                                prev_img = adir / 'qwen.png'
+                                                break
                                 compose_opts = {
                                     'input_path': str(ref_img) if ref_img.is_file() else '',
                                     'revision_notes': notes,
                                     'prev_image': str(prev_img) if prev_img else '',
+                                    'edit_mode': bool(prev_img and not payload.get('from_scratch')),
                                 }
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:

@@ -497,7 +497,20 @@ def approve_image(runpath, variant='base_open', notes='用户确认通过，放�
     return entry
 
 
-def revise_image(runpath, variant='base_open', notes='', *, prefix='', append='', prompt=None, seed=None, new_input=None):
+def revise_image(
+    runpath,
+    variant='base_open',
+    notes='',
+    *,
+    prefix='',
+    append='',
+    prompt=None,
+    seed=None,
+    new_input=None,
+    base_attempt=None,
+    edit_mode=True,
+    edit_steps=20,
+):
     from copy import deepcopy
     from PIL import Image, ImageOps
 
@@ -511,6 +524,23 @@ def revise_image(runpath, variant='base_open', notes='', *, prefix='', append=''
     old_dir = job_dir(run, old_item)
     old_png = old_dir / 'qwen.png'
     old_sha = sha(old_png) if old_png.is_file() else None
+
+    # Resolve the exact completed attempt to edit in place when edit_mode=True
+    edit_src_png = None
+    edit_src_att = None
+    vdir = run / 'raw/generated' / variant
+    if edit_mode and not new_input and vdir.is_dir():
+        if base_attempt is not None:
+            cand = vdir / f'a{int(base_attempt):02d}/qwen.png'
+            if cand.is_file():
+                edit_src_png = cand
+                edit_src_att = int(base_attempt)
+        if edit_src_png is None:
+            for adir in sorted(vdir.glob('a*'), reverse=True):
+                if adir.is_dir() and adir.name[1:].isdigit() and (adir / 'qwen.png').is_file():
+                    edit_src_png = adir / 'qwen.png'
+                    edit_src_att = int(adir.name[1:])
+                    break
 
     rpath = review_dir(run) / 'review.json'
     reviews = read(rpath) if rpath.is_file() else {}
@@ -556,8 +586,33 @@ def revise_image(runpath, variant='base_open', notes='', *, prefix='', append=''
         limit = _max_attempts_limit(draft)
         if limit > 0 and job['attempt'] > limit:
             raise ValueError(f'Generation attempt limit reached (max_attempts={limit}).')
-    base_prompt = prompt if prompt is not None else job['prompt']
-    job['prompt'] = (prefix or '') + base_prompt + (append or '')
+    cw, ch = draft.get('generation_canvas') or [1376, 2368]
+    if edit_src_png is not None:
+        job['edit_source'] = edit_src_png.relative_to(run).as_posix()
+        job['edit_source_sha256'] = sha(edit_src_png)
+        job['edit_source_attempt'] = edit_src_att
+        job['edit_steps'] = int(edit_steps or 20)
+        job['edit_seed'] = int(seed) if seed is not None else int(draft.get('seed', 42))
+        if prompt is not None:
+            job['prompt'] = (prefix or '') + prompt + (append or '')
+        elif prefix or append:
+            job['prompt'] = (
+                f"{prefix or ''}以当前这张正面全身立绘为编辑底图，严格保持画面中角色的脸型五官、发型发饰、站姿、构图、画风与纯浅灰背景完全不变，"
+                f"只执行以下局部修改：{notes.strip()}。{append or ''}输出一张宽{cw}高{ch}像素（{cw}x{ch}）的完整正面全身立绘。"
+            )
+        else:
+            job['prompt'] = (
+                f"以当前这张正面全身立绘为编辑底图，严格保持画面中角色的脸型五官、发型发饰、站姿、构图、画风与纯浅灰背景完全不变，"
+                f"只执行以下局部修改：{notes.strip()}。输出一张宽{cw}高{ch}像素（{cw}x{ch}）的完整正面全身立绘。"
+            )
+    else:
+        job.pop('edit_source', None)
+        job.pop('edit_source_sha256', None)
+        job.pop('edit_source_attempt', None)
+        job.pop('edit_steps', None)
+        job.pop('edit_seed', None)
+        base_prompt = prompt if prompt is not None else job['prompt']
+        job['prompt'] = (prefix or '') + base_prompt + (append or '')
     if seed is not None:
         draft['seed'] = int(seed)
     if new_input:
@@ -745,20 +800,36 @@ def qwen_batch(runpath,stage,only=None):
         d=job_dir(run,item); d.mkdir(parents=True,exist_ok=True); rp=d/'qwen.json'
         if not (rp.exists() and read(rp).get('status') == 'completed'):
             _enforce_qwen_cap(run, plan, item, d)
-        g=graph(ref_name,item['prompt'],plan['qwen_steps'],plan['seed']+(item['attempt']-1)*10000,f"psd_{run.name}_{item['id']}_a{item['attempt']}")
+        item_ref = reference
+        item_steps = int(item.get('edit_steps') or plan['qwen_steps'])
+        item_seed = int(item.get('edit_seed')) if item.get('edit_seed') is not None else (plan['seed']+(item['attempt']-1)*10000)
+        if stage == 'base' and item.get('edit_source'):
+            cand_ref = under(run / item['edit_source'], run)
+            if not cand_ref.is_file():
+                raise ValueError(f"Edit source image missing: {cand_ref}")
+            if item.get('edit_source_sha256') and sha(cand_ref) != item['edit_source_sha256']:
+                raise ValueError('Edit source image SHA mismatch')
+            item_ref = cand_ref
+        item_ref_name = f"psd_{run.name}_{sha(item_ref)[:16]}.png"
+        if space is None:
+            inputdir=ROOT/'.local/comfy-runtime/input'; inputdir.mkdir(parents=True,exist_ok=True)
+            item_ref_dest=inputdir/item_ref_name
+            if item_ref_dest.exists() and sha(item_ref_dest)!=sha(item_ref): raise ValueError('Reference filename collision')
+            if not item_ref_dest.exists(): shutil.copy2(item_ref,item_ref_dest)
+        g=graph(item_ref_name,item['prompt'],item_steps,item_seed,f"psd_{run.name}_{item['id']}_a{item['attempt']}")
         gh=hashlib.sha256(json.dumps(g,sort_keys=True).encode()).hexdigest()
         if space is not None:
-            hf_spaces.remote_qwen(space,d,g,gh,reference,MODELS)
+            hf_spaces.remote_qwen(space,d,g,gh,item_ref,MODELS)
             print(item['id']+': Qwen complete; visual review pending',flush=True)
             continue
         if rp.exists():
             rec=read(rp)
-            if rec['graph_sha256']!=gh or rec['reference_sha256']!=sha(reference): raise ValueError(item['id']+': changed request; increment attempt, preserve old files')
+            if rec['graph_sha256']!=gh or rec['reference_sha256']!=sha(item_ref): raise ValueError(item['id']+': changed request; increment attempt, preserve old files')
             if rec['status']=='completed': completed_qwen(run,item); print(item['id']+': reused verified Qwen result',flush=True); continue
             if rec.get('space_url'): raise ValueError('Resume Qwen with the recorded Hugging Face Space')
             if not rec.get('prompt_id'): raise ValueError(item['id']+': unknown/rejected submission; inspect server before creating a new attempt')
         else:
-            rec={'status':'submission_unknown','graph_sha256':gh,'reference_sha256':sha(reference),'models':MODELS,'started_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
+            rec={'status':'submission_unknown','graph_sha256':gh,'reference_sha256':sha(item_ref),'edit_source':item.get('edit_source'),'steps':item_steps,'seed':item_seed,'models':MODELS,'started_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
             write(d/'workflow.json',g); write(rp,rec)
             result=request('/prompt',{'prompt':g,'client_id':str(uuid.uuid4())})
             if not result.get('prompt_id'): raise ValueError('Comfy rejected request: '+json.dumps(result))
@@ -1103,6 +1174,8 @@ def main():
         p.add_argument('--append', default='', help='Text appended to the generation prompt')
         p.add_argument('--prompt', help='Optional full replacement prompt')
         p.add_argument('--seed', type=int, help='Optional new random seed')
+        p.add_argument('--base-attempt', type=int, default=None, help='Optional attempt number to edit in-place')
+        p.add_argument('--from-scratch', action='store_true', help='Regenerate from raw reference instead of direct image editing')
         p.add_argument('--input', dest='new_input', help='Optional replacement reference/direct image')
     for c in ['split','export']: p=sub.add_parser(c); p.add_argument('--run',required=True)
     a=ap.parse_args()
@@ -1120,7 +1193,11 @@ def main():
     elif a.command in ('qwen', 'generate'): qwen_batch(a.run,a.stage,a.only)
     elif a.command in ('approve-image', 'approve-base'): approve_image(a.run, a.variant, a.notes, attempt=a.attempt)
     elif a.command in ('revise-image', 'revise-base'):
-        revise_image(a.run, a.variant, a.notes, prefix=a.prefix, append=a.append, prompt=a.prompt, seed=a.seed, new_input=a.new_input)
+        revise_image(
+            a.run, a.variant, a.notes,
+            prefix=a.prefix, append=a.append, prompt=a.prompt, seed=a.seed, new_input=a.new_input,
+            base_attempt=a.base_attempt, edit_mode=not a.from_scratch,
+        )
     elif a.command=='split': split_batch(a.run)
     elif a.command=='export': export_psds(a.run)
 if __name__=='__main__':

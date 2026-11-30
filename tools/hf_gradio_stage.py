@@ -80,7 +80,24 @@ def base(project):
     reference = run / 'raw/config/qwen_reference.png'
     if sha(reference) != plan['reference_sha256']:
         raise SystemExit('Conditioning reference changed')
+    cond_image = reference
+    expected_cond_sha = plan['reference_sha256']
+    steps = int(plan['qwen_steps'])
     seed = plan['seed'] + (item['attempt'] - 1) * 10000
+    is_edit = False
+    if item.get('edit_source'):
+        cand = (run / item['edit_source']).resolve()
+        if not cand.is_file():
+            raise SystemExit(f"Edit source image missing: {cand}")
+        cand_sha = sha(cand)
+        if item.get('edit_source_sha256') and cand_sha != item['edit_source_sha256']:
+            raise SystemExit('Edit source image SHA mismatch')
+        cond_image = cand
+        expected_cond_sha = cand_sha
+        steps = int(item.get('edit_steps') or 20)
+        seed = int(item.get('edit_seed', plan['seed']))
+        is_edit = True
+        print(f"[Image-Edit] 直接基于 {item['edit_source']} 进行局部图像编辑 (steps={steps}, seed={seed})，不从头重画", flush=True)
     if rp.exists():
         rec = read(rp)
         if rec.get('status') == 'completed' and (d / 'qwen.png').is_file() and sha(d / 'qwen.png') == rec.get('output_sha256'):
@@ -97,8 +114,8 @@ def base(project):
     keep_warm = os.environ.get('LIVE2D_HF_KEEP_WARM', '').strip().lower() in ('1', 'true', 'yes')
     with hf_l40s_session(QWEN_SPACE_ID, auto_pause=not keep_warm, log_fn=lambda m: print(m, flush=True)):
         run_hf([sys.executable, '-B', str(ROOT / 'tools/hf_zerogpu.py'), 'generate',
-                '--reference', str(reference), '--prompt-file', str(d / 'prompt.txt'),
-                '--steps', str(plan['qwen_steps']), '--seed', str(seed), '--output', str(d / 'qwen.png')],
+                '--reference', str(cond_image), '--prompt-file', str(d / 'prompt.txt'),
+                '--steps', str(steps), '--seed', str(seed), '--output', str(d / 'qwen.png')],
                d / 'generate.log')
     receipt_path = d / 'qwen.png.receipt.json'
     if not (d / 'qwen.png').is_file() or not receipt_path.is_file():
@@ -109,9 +126,9 @@ def base(project):
     missing = valid - set(receipt)
     if missing:
         raise SystemExit(item['id'] + ': HF receipt lacks ' + ','.join(sorted(missing)))
-    if receipt['request']['input_sha256'] != plan['reference_sha256']:
+    if receipt['request']['input_sha256'] != expected_cond_sha:
         raise SystemExit(item['id'] + ': HF receipt reference hash mismatch')
-    if (receipt['steps'], receipt['seed']) != (plan['qwen_steps'], seed):
+    if (receipt['steps'], receipt['seed']) != (steps, seed):
         raise SystemExit(item['id'] + ': HF receipt sampling parameters differ from the plan')
     if receipt['output_sha256'] != sha(d / 'qwen.png'):
         raise SystemExit(item['id'] + ': HF receipt output hash mismatch')
@@ -120,9 +137,10 @@ def base(project):
             raise SystemExit(item['id'] + ': expected a PNG')
         canvas = list(im.size)
         im.verify()
-    rec = {'status': 'completed', 'backend': 'hf-gradio-qwen', 'space_url': space_url,
+    rec = {'status': 'completed', 'backend': 'hf-gradio-qwen-edit' if is_edit else 'hf-gradio-qwen', 'space_url': space_url,
            'output_sha256': receipt['output_sha256'], 'receipt_sha256': sha(receipt_path),
-           'reference_sha256': plan['reference_sha256'], 'prompt_sha256': sha(d / 'prompt.txt'),
+           'reference_sha256': expected_cond_sha, 'edit_source': item.get('edit_source'),
+           'edit_source_sha256': item.get('edit_source_sha256'), 'prompt_sha256': sha(d / 'prompt.txt'),
            'steps': receipt['steps'], 'seed': receipt['seed'], 'canvas': canvas,
            'remote_device': receipt['device'], 'event_id': receipt['event_id'],
            'gpu_work_seconds': receipt['gpu_work_seconds'], 'started_utc': started,

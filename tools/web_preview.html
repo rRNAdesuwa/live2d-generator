@@ -711,8 +711,8 @@ function renderAttemptImage(att) {
   $$('.attempt-thumb').forEach(el => el.classList.toggle('active', el.dataset.dir === att.dir));
   $('#btnApproveAndSplit').textContent = `✅ 满意，放行 ${att.dir} 并自动拆层与绑定`;
   $('#btnApproveOnly').textContent = `仅放行 ${att.dir}`;
-  $('#btnReviseGen').textContent = `✏️ 基于 ${att.dir} 继续修图`;
-  $('#gateTitle').textContent = `🎯 当前选中版本：${att.dir}（点击下方缩略图可自由切换任意历史版本放行或基于该版继续修图）`;
+  $('#btnReviseGen').textContent = `✏️ 图像编辑 ${att.dir}`;
+  $('#gateTitle').textContent = `🎯 当前选中版本：${att.dir}（点击下方缩略图可自由切换历史版本；修图将直接在此版上做局部图像编辑，不从头重画）`;
 }
 
 async function loadProjectStatus(project) {
