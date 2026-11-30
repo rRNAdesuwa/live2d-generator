@@ -145,7 +145,7 @@ def main() -> int:
     print("  Live2D Generator Web Studio 已启动", flush=True)
     print(f"  访问地址 : {url}", flush=True)
     print(f"  默认页面 : {tab}", flush=True)
-    print(f"  生图后端 : {env_st.get('hf_backend', 'hf_l40s')} (默认 Ultra-4K 最高画质，严禁 ZeroGPU)", flush=True)
+    print(f"  生图后端 : {env_st.get('hf_backend', 'hf_l40s')} (默认 Ultra-4K 最高画质)", flush=True)
     if meta.get("model"):
         print(f"  预载模型 : {Path(meta['model']).name}", flush=True)
     print("  按 Ctrl+C 停止服务", flush=True)

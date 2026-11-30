@@ -146,7 +146,7 @@ canvas#view:active { cursor: grabbing; }
 <body>
 <div class="shell">
   <header class="nav">
-    <div class="brand">Live2D Generator Studio <span class="brand-badge">DSH-Free · LLM Semantic</span></div>
+    <div class="brand">Live2D Generator Studio <span class="brand-badge">Ultra-4K · LLM Semantic</span></div>
     <div class="nav-tabs">
       <button class="nav-btn active" data-view="studio">🎨 角色生图与自动制作</button>
       <button class="nav-btn" data-view="preview">✨ Live2D 预览与语义控制</button>
@@ -167,13 +167,13 @@ canvas#view:active { cursor: grabbing; }
             <span id="envKeyBadge" class="badge warn">检测中…</span>
           </div>
           <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
-            已取消 DSH 依赖，放行后由网页自带后台 Agent 自动质检并衔接绑定；请在此或在项目根目录 <code>.env</code> 中填写你自己的 API Key（仅保存在本地，不提交 Git）。
+            请在此或在项目根目录 <code>.env</code> 中填写 Agent API Key 与 HF Token（仅保存在本地，不提交 Git）。
           </div>
           <details id="envDrawer">
             <summary style="cursor:pointer;font-size:12px;color:#9fc0ff;">展开 / 修改 API Key 与 HF Token</summary>
             <div style="margin-top:8px;">
               <div class="row"><label>Agent 地址</label><input id="envApiBase" type="text" placeholder="https://api.deepseek.com/v1"></div>
-              <div class="row"><label>Agent 模型</label><input id="envApiModel" type="text" placeholder="deepseek-chat"></div>
+              <div class="row"><label>Agent 模型</label><input id="envApiModel" type="text" placeholder="deepseek-flash"></div>
               <div class="row"><label>API Key</label><input id="envApiKey" type="password" placeholder="留空保持当前已保存 Key"></div>
               <div class="row"><label>HF Token</label><input id="envHfToken" type="password" placeholder="可选：私有 HF Space / Inference"></div>
               <button id="btnSaveEnv" class="btn primary" style="width:100%;">保存至本地 .env</button>
@@ -220,7 +220,7 @@ canvas#view:active { cursor: grabbing; }
             </div>
           </div>
           <div class="toggle-row" style="margin-top:6px;">
-            <label><input id="chkHfZeroGpu" type="checkbox" checked> 使用 HF 专享 L40S GPU（默认推荐，严禁 ZeroGPU，推完自动暂停）</label>
+            <label><input id="chkHfZeroGpu" type="checkbox" checked> 使用 HF 专享 L40S GPU（默认推荐，推完自动暂停）</label>
           </div>
         </div>
 
@@ -244,9 +244,9 @@ canvas#view:active { cursor: grabbing; }
           <div class="row">
             <label>输出画幅</label>
             <select id="selCanvas">
-              <option value="">自动估算 Ultra-HD（~326万像素，推荐）</option>
-              <option value="1376x2368">1376 × 2368（最高画质 1792 竖版全身）</option>
-              <option value="1152x2016">1152 × 2016（高清 1536 竖版全身）</option>
+              <option value="">自动估算 Ultra-HD（推荐）</option>
+              <option value="1376x2368">1376 × 2368（推荐最高画质竖版全身）</option>
+              <option value="1152x2016">1152 × 2016（高清竖版全身）</option>
               <option value="960x1664">960 × 1664（标准竖版全身）</option>
             </select>
           </div>
@@ -276,7 +276,7 @@ canvas#view:active { cursor: grabbing; }
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
             <div>
               <strong id="gateTitle">⏸️ 自定义模式生图拦截：请检查生成立绘后再放行</strong>
-              <div id="gateSub" style="font-size:12px;color:var(--muted);margin-top:2px;">放行后将直接由内置后台 Agent 自动接管：SeeThrough 拆层 → 质检与返工修复 → PSD 与绑定流程（完全脱离 DSH）。</div>
+              <div id="gateSub" style="font-size:12px;color:var(--muted);margin-top:2px;">放行后将由后台 Agent 自动接管：SeeThrough 拆层 → Ultra-4K 升清与质检修复 → PSD 封装与 Cubism 绑定。</div>
             </div>
             <div style="display:flex;gap:8px;">
               <button id="btnApproveAndSplit" class="btn ok">✅ 满意，放行并自动完成拆层与绑定</button>
@@ -292,7 +292,7 @@ canvas#view:active { cursor: grabbing; }
 
         <!-- Embedded Background Agent Pipeline Progress -->
         <div id="autoPipeBar" class="card" style="display:none;">
-          <div class="sec-title" style="margin-bottom:6px;"><span>内置后台 Agent 自动管线进度（脱离 DSH）</span><span id="pipePhaseBadge" class="badge accent">就绪</span></div>
+          <div class="sec-title" style="margin-bottom:6px;"><span>自动制作管线进度</span><span id="pipePhaseBadge" class="badge accent">就绪</span></div>
           <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;"></div>
         </div>
 
