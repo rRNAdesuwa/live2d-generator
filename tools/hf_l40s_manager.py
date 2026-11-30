@@ -128,13 +128,31 @@ def ensure_space_hardware(
 
     t0 = time.time()
     sched_retries = 0
+    fallback_triggered = False
     while True:
         try:
             cur = api.get_space_runtime(space_id)
+            elapsed = int(time.time() - t0)
             if log_fn:
-                log_fn(f"[HF-GPU] {space_id} +{int(time.time() - t0)}s stage={cur.stage} hw={cur.hardware}")
+                log_fn(f"[HF-GPU] {space_id} +{elapsed}s stage={cur.stage} hw={cur.hardware} req={cur.requested_hardware}")
             if cur.stage == "RUNNING" and cur.hardware == target_hw:
                 return {"space_id": space_id, "stage": cur.stage, "hardware": cur.hardware}
+            # If dedicated l40sx1 is stuck in APP_STARTING with hardware=None for > 240s, auto-fallback to a10g-large
+            if (
+                target_hw == "l40sx1"
+                and not fallback_triggered
+                and cur.stage == "APP_STARTING"
+                and cur.hardware is None
+                and elapsed >= 240
+            ):
+                fallback_triggered = True
+                target_hw = "a10g-large"
+                if log_fn:
+                    log_fn(f"[HF-GPU] l40sx1 排队已超过 240s 仍未分卡，自动回退至专享卡 a10g-large...")
+                api.request_space_hardware(space_id, hardware=target_hw, sleep_time=sleep_time)
+                api.restart_space(space_id)
+                t0 = time.time()
+                continue
             if cur.stage == "RUNTIME_ERROR":
                 err_msg = str((cur.raw or {}).get("errorMessage") or "")
                 if "capacity" in err_msg.lower() and target_hw != "zero-a10g" and sched_retries < 2:
@@ -204,13 +222,14 @@ def hf_gpu_session(
 ):
     """Context manager: start Space on selected HF GPU, guard against accidental ZeroGPU, pause on exit."""
     target_hw = hardware or resolve_target_hardware()
-    ensure_space_hardware(space_id, hardware=target_hw, sleep_time=sleep_time, log_fn=log_fn)
     prev_allow = os.environ.get("LIVE2D_ALLOW_ZEROGPU")
-    if target_hw == "zero-a10g":
-        os.environ["LIVE2D_ALLOW_ZEROGPU"] = "1"
-    else:
-        assert_not_zerogpu(space_id)
     try:
+        info = ensure_space_hardware(space_id, hardware=target_hw, sleep_time=sleep_time, log_fn=log_fn)
+        actual_hw = info.get("hardware") or target_hw
+        if actual_hw == "zero-a10g":
+            os.environ["LIVE2D_ALLOW_ZEROGPU"] = "1"
+        else:
+            assert_not_zerogpu(space_id)
         yield space_id
     finally:
         if target_hw == "zero-a10g":
