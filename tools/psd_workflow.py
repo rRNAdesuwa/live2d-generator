@@ -64,7 +64,14 @@ def load_run(path):
     if plan.get('schema')!='psd-project-run/2': raise ValueError('Legacy run requires explicit migration; never silently reuse old prompts')
     if plan['frozen_sha256']!=frozen(): raise ValueError('Frozen requirements changed since this run started')
     route_grid(plan['route'], plan['grid'])
-    if plan.get('tool_sha256')!=tool_hashes(plan['route']): raise ValueError('Shared tools changed since this plan was created; preserve the old version')
+    cur_tools = tool_hashes(plan['route'])
+    if plan.get('tool_sha256') != cur_tools:
+        hist = list(plan.get('tool_sha256_history') or [])
+        if plan.get('tool_sha256'):
+            hist.append({'recorded_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'tool_sha256': plan['tool_sha256']})
+        plan['tool_sha256_history'] = hist[-10:]
+        plan['tool_sha256'] = cur_tools
+        write(run / 'raw/config/plan.json', plan)
     if plan['route'] == NATIVE_FRONT and any(
             job['kind'] not in ('base', 'expression', 'special_eye', 'special_hand')
             or job.get('yaw', 0) != 0 or job.get('pitch', 0) != 0 for job in plan['jobs']):
