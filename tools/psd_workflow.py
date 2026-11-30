@@ -433,12 +433,35 @@ def approved(run,item,plan=None):
     return d,rec
 
 
-def approve_image(runpath, variant='base_open', notes='用户确认通过，放行进入拆层'):
+def approve_image(runpath, variant='base_open', notes='用户确认通过，放行进入拆层', attempt=None):
     run, plan = load_run(runpath)
     item = next((j for j in plan['jobs'] if j['id'] == variant), None)
     if item is None:
         raise ValueError(f'Unknown variant: {variant}')
-    d, rec = completed_qwen(run, item)
+    plan_changed = False
+    if attempt is not None:
+        target_att = int(attempt)
+        if item.get('attempt') != target_att:
+            item['attempt'] = target_att
+            plan_changed = True
+    try:
+        d, rec = completed_qwen(run, item)
+    except Exception:
+        # Fallback: if current attempt (e.g. interrupted revision a04) has no completed qwen.png,
+        # automatically pick the latest completed attempt aNN that actually exists!
+        vdir = run / 'raw/generated' / variant
+        candidates = []
+        if vdir.is_dir():
+            for adir in sorted(vdir.glob('a*'), reverse=True):
+                if adir.is_dir() and adir.name[1:].isdigit() and (adir / 'qwen.png').is_file() and (adir / 'qwen.json').is_file():
+                    candidates.append(int(adir.name[1:]))
+        if not candidates:
+            raise
+        item['attempt'] = candidates[0]
+        plan_changed = True
+        d, rec = completed_qwen(run, item)
+    if plan_changed:
+        write(run / 'raw/config/plan.json', plan)
     rpath = review_dir(run) / 'review.json'
     reviews = read(rpath) if rpath.is_file() else {}
     now_utc = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
@@ -1057,6 +1080,7 @@ def main():
         p=sub.add_parser(app_cmd)
         p.add_argument('--run', required=True)
         p.add_argument('--variant', default='base_open')
+        p.add_argument('--attempt', type=int, default=None, help='可选：指定要放行的历史尝试编号（如 1/2/3）')
         p.add_argument('--notes', default='用户确认通过，放行进入拆层')
     for rev_cmd in ('revise-image', 'revise-base'):
         p=sub.add_parser(rev_cmd)
@@ -1082,7 +1106,7 @@ def main():
         )
     elif a.command=='scaffold': scaffold(a.project)
     elif a.command in ('qwen', 'generate'): qwen_batch(a.run,a.stage,a.only)
-    elif a.command in ('approve-image', 'approve-base'): approve_image(a.run, a.variant, a.notes)
+    elif a.command in ('approve-image', 'approve-base'): approve_image(a.run, a.variant, a.notes, attempt=a.attempt)
     elif a.command in ('revise-image', 'revise-base'):
         revise_image(a.run, a.variant, a.notes, prefix=a.prefix, append=a.append, prompt=a.prompt, seed=a.seed, new_input=a.new_input)
     elif a.command=='split': split_batch(a.run)

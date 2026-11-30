@@ -689,10 +689,13 @@ $('#existingProjectSelect').onchange = e => { if (e.target.value) loadProjectSta
 
 function renderAttemptImage(att) {
   if (!att) {
+    studioState.selectedAttempt = null;
     $('#genBoxBody').innerHTML = '<div class="empty-hint">尚未生成立绘</div>';
     $('#genMeta').textContent = '—';
     return;
   }
+  const m = /^a(\d+)$/i.exec(att.dir || '');
+  studioState.selectedAttempt = m ? Number(m[1]) : null;
   $('#genBoxBody').innerHTML = `<img src="/ws/${att.image_rel}?t=${Date.now()}" alt="${att.dir}">`;
   $('#genBoxLabel').textContent = `生成正面立绘 (${att.dir})`;
   $('#genMeta').textContent = `${att.backend || ''} · ${att.canvas ? att.canvas.join('×') : ''}`;
@@ -828,10 +831,17 @@ async function syncProjectPipeState(project, st) {
   ]);
   const isGenRunning = !hasGen && Boolean(reqR);
   let hasQa = false;
+  let qaRejected = false;
+  let qaRejectNote = '';
   if (revR) {
     try {
       const rv = await revR.json();
-      hasQa = Boolean(rv?.base_open?.ds_qa_history?.length || rv?.base_open?.status === 'accept');
+      const bo = rv?.base_open || {};
+      if (bo.status === 'accept') hasQa = true;
+      else if (bo.status === 'reject') {
+        qaRejected = true;
+        qaRejectNote = bo.notes || '视觉质检未通过';
+      }
     } catch (e) {}
   }
   const hasPsd = Boolean(manR);
@@ -845,23 +855,24 @@ async function syncProjectPipeState(project, st) {
   const steps = [
     { key: 'prompt', label: '1. 编写提示词', status: 'done' },
     { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : (isGenRunning ? 'running' : 'pending') },
-    { key: 'qwen_qa', label: '3. 4格视觉质检', status: hasQa ? 'done' : (hasGen && !hasSplit ? 'running' : 'pending') },
-    { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : (hasQa ? 'running' : 'pending') },
-    { key: 'qa', label: '5. 拆层质检修复', status: hasPsd ? 'done' : (hasSplit ? 'running' : 'pending') },
+    { key: 'qwen_qa', label: '3. 4格视觉质检', status: (hasQa || hasSplit) ? 'done' : (qaRejected ? 'failed' : (hasGen && isGenRunning ? 'running' : 'pending')) },
+    { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : (hasQa && !hasSplit ? 'pending' : 'pending') },
+    { key: 'qa', label: '5. 拆层质检修复', status: hasPsd ? 'done' : 'pending' },
     { key: 'psd', label: '6. Ultra-4K PSD', status: hasPsd ? 'done' : 'pending' },
-    { key: 'rig', label: '7. Cubism自动绑定', status: hasModel ? 'done' : (hasPsd ? 'running' : 'pending') },
+    { key: 'rig', label: '7. Cubism自动绑定', status: hasModel ? 'done' : 'pending' },
     { key: 'verify', label: '8. SDK实拍验收', status: hasModel ? 'done' : 'pending' },
   ];
   const anyRunning = steps.some(s => s.status === 'running');
   const allDone = steps.every(s => s.status === 'done');
-  const status = allDone ? 'completed' : (anyRunning ? 'running' : 'idle');
+  const status = allDone ? 'completed' : (anyRunning ? 'running' : (qaRejected ? 'failed' : 'idle'));
   let detail = '';
   if (allDone) detail = '✅ 全流程已完成！模型已导出，可点击「前往 Live2D 预览」查看。';
-  else if (isGenRunning) detail = '正在 HF 专享 GPU (a10g-large) 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新进入下一步…';
-  else if (hasPsd) detail = '第 6 步 Ultra-4K PSD 已完成，正在后台执行 Cubism 自动绑定与实拍验收…';
-  else if (hasSplit) detail = '第 4 步 SeeThrough 拆层已完成，正在执行 Ultra-4K 升清修补与 PSD 封装…';
-  else if (hasQa) detail = '✅ 第 2 步正面立绘与第 3 步 4 格视觉质检已通过！正在执行第 4 步 SeeThrough 拆层…';
-  else if (hasGen) detail = '✅ 第 2 步正面立绘已完成！正在执行第 3 步 4 格视觉质检…';
+  else if (isGenRunning) detail = '正在 HF 专享 GPU 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新进入下一步…';
+  else if (hasPsd) detail = '✅ 第 6 步 Ultra-4K PSD 已就绪，可继续 Cubism 绑定。';
+  else if (hasSplit) detail = '✅ 第 4 步 SeeThrough 拆层已完成，可点击上方按钮继续 Ultra-4K 升清与绑定。';
+  else if (qaRejected) detail = `⏸ 上一轮自动质检退回（${qaRejectNote.slice(0, 80)}）。你可以直接点上方「✅ 满意，放行并自动完成拆层与绑定」强制放行当前选中版本，或写修改意见重画。`;
+  else if (hasQa) detail = '✅ 正面立绘已放行通过！可点击上方按钮启动后台自动拆层与绑定。';
+  else if (hasGen) detail = '✅ 第 2 步正面立绘已生成！可点上方「✅ 满意，放行并自动完成拆层与绑定」继续。';
 
   renderPipeSteps(steps, status, detail, null);
   $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : (anyRunning ? '后台同步中' : '已同步磁盘状态');
@@ -963,21 +974,40 @@ $('#btnStartGen').onclick = async () => {
 
 $('#btnApproveOnly').onclick = async () => {
   if (!studioState.activeProject) return;
+  $('#autoPipeBar').style.display = 'block';
+  $('#pipeDetailBanner').textContent = '⏳ 正在提交放行当前选中立绘…';
   const res = await fetch('/api/studio/approve', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: false }),
+    body: JSON.stringify({ project: studioState.activeProject, attempt: studioState.selectedAttempt, auto_pipeline: false }),
   }).then(r => r.json());
-  appendStudioLog(res.ok ? '✅ 已放行拆层！' : ('放行失败: ' + res.error));
+  if (!res.ok) {
+    $('#pipeDetailBanner').textContent = '❌ 放行失败：' + res.error;
+    appendStudioLog('放行失败: ' + res.error);
+    return;
+  }
+  appendStudioLog('✅ 已放行拆层！');
   await loadProjectStatus(studioState.activeProject);
 };
 
 $('#btnApproveAndSplit').onclick = async () => {
   if (!studioState.activeProject) return;
+  if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
+  $('#autoPipeBar').style.display = 'block';
+  $('#pipeDetailBanner').textContent = `⏳ 正在放行 ${studioState.selectedAttempt ? ('a0' + studioState.selectedAttempt) : '最新立绘'} 并启动后台自动拆层与绑定…`;
   const res = await fetch('/api/studio/approve', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: true, compute_backend: $('#selComputeBackend').value }),
+    body: JSON.stringify({
+      project: studioState.activeProject,
+      attempt: studioState.selectedAttempt,
+      auto_pipeline: true,
+      compute_backend: $('#selComputeBackend').value,
+    }),
   }).then(r => r.json());
-  if (!res.ok) { appendStudioLog('操作失败: ' + res.error); return; }
+  if (!res.ok) {
+    $('#pipeDetailBanner').textContent = '❌ 放行启动失败：' + res.error;
+    appendStudioLog('操作失败: ' + res.error);
+    return;
+  }
   appendStudioLog('✅ 已放行，后台 Agent 自动接管拆层质检与绑定：' + res.job_id);
   pollJob(res.job_id, studioState.activeProject);
 };

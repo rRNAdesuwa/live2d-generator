@@ -480,7 +480,10 @@ def start_server(
                     project = payload['project']
                     notes = payload.get('notes') or '用户在 Web Studio 确认通过，放行进入拆层'
                     run_dir = str((WORKSPACE / project).resolve())
-                    r = runner.run_sync(['approve-image', '--run', run_dir, '--notes', notes])
+                    app_args = ['approve-image', '--run', run_dir, '--notes', notes]
+                    if payload.get('attempt') not in (None, ''):
+                        app_args += ['--attempt', str(int(payload['attempt']))]
+                    r = runner.run_sync(app_args)
                     if not r['ok']:
                         self._send_json(400, {'ok': False, 'error': r['stderr'] or r['stdout']})
                         return
