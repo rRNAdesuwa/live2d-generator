@@ -389,8 +389,8 @@ def _make_dot_nose(
 
     # Subtle warm-brown anime dot nose color (no white highlight, no black ring)
     dot_rgb = np.clip(skin_rgb * np.array([0.56, 0.41, 0.37]), 30.0, 180.0)
-    # Slightly vertically elongated micro-dot (rx ~ 1.45px, ry ~ 1.85px at face_w=150)
-    scale_f = np.clip(face_w / 150.0, 0.75, 1.45)
+    # Slightly vertically elongated micro-dot (rx ~ 1.45px, ry ~ 1.85px at face_w=150; scales linearly for 2560/3840 HD)
+    scale_f = np.clip(face_w / 150.0, 0.75, 5.0)
     rx = 1.45 * scale_f
     ry = 1.85 * scale_f
     pad = int(math.ceil(max(rx, ry) * 3.0)) + 2
@@ -1578,10 +1578,15 @@ def run_cubism_native_rigging(
     })
     bound_face_cmo3 = Path(motion_res["model"]["path"]) if isinstance(motion_res.get("model"), dict) else (rig_dir / "NativeAutoFace_Bound.cmo3")
 
+    # Determine actual canvas PPU (supports 1280, 2560, 3840, etc.)
+    ppu = int(max(mats.get("canvas") or [1280, 1280]))
+    if ppu < 512:
+        ppu = 1280
+
     # Export intermediate runtime for bind_front_hair_turn.py
     inter_sdk = rig_dir / "sdk_face"
     rc, tail = _stream_cmd(
-        [str(PYTHON_EXE), "-B", str(ROOT / "tools/cubism_native_export.py"), str(bound_face_cmo3), "--output-dir", str(inter_sdk), "--pixels-per-unit", "1280"],
+        [str(PYTHON_EXE), "-B", str(ROOT / "tools/cubism_native_export.py"), str(bound_face_cmo3), "--output-dir", str(inter_sdk), "--pixels-per-unit", str(ppu)],
         log_fn=log_fn,
     )
     if rc != 0:
@@ -1614,6 +1619,7 @@ def run_cubism_native_rigging(
             str(PYTHON_EXE), "-B", str(ROOT / "tools/bind_eyelids_gpt.py"),
             "--source", str(cur_cmo3),
             "--output", str(eye_dir),
+            "--ppu", str(ppu),
         ],
         log_fn=log_fn,
     )
@@ -1626,10 +1632,15 @@ def run_cubism_native_rigging(
 
     # 7. Bind Mouth V2 (v9 corner-dense rounded mouth + static oral cavity + 3D turn)
     qwen_dir = project_dir / "raw/splited/base_open" / f"a{attempt:02d}/qwen"
-    face_for_mouth = project_dir / "raw/splited/base_open" / f"a{attempt:02d}/face_trimmed_auto.png"
-    if not face_for_mouth.is_file():
-        face_for_mouth = qwen_dir / "face.png"
-    mouth_png = qwen_dir / "mouth.png"
+    slot_src = {str(r.get("slot")): Path(str(r.get("source"))) for r in (mats.get("layers") or []) if r.get("source")}
+    face_for_mouth = slot_src.get("face")
+    if not (face_for_mouth and face_for_mouth.is_file()):
+        face_for_mouth = project_dir / "raw/splited/base_open" / f"a{attempt:02d}/face_trimmed_auto.png"
+        if not face_for_mouth.is_file():
+            face_for_mouth = qwen_dir / "face.png"
+    mouth_png = slot_src.get("mouth")
+    if not (mouth_png and mouth_png.is_file()):
+        mouth_png = qwen_dir / "mouth.png"
     mouth_dir = project_dir / "rigging" / f"mouth_v2_ds_{stamp}"
     if log_fn:
         log_fn(f"[Rig 7/7] 绑定 v9 角部加密同色皮肤嘴唇与静态口腔 (bind_mouth_v2.py, kind={mouth_kind})...")
@@ -1659,7 +1670,7 @@ def run_cubism_native_rigging(
     rc, tail = _stream_cmd(
         [
             str(PYTHON_EXE), "-B", str(ROOT / "tools/cubism_native_export.py"),
-            str(final_cmo3), "--output-dir", str(runtime_dir), "--pixels-per-unit", "1280",
+            str(final_cmo3), "--output-dir", str(runtime_dir), "--pixels-per-unit", str(ppu),
         ],
         log_fn=log_fn,
     )
