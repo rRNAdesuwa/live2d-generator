@@ -6,140 +6,151 @@
 <title>Live2D Generator Studio · 生图制作 &amp; 语义预览</title>
 <style>
 :root {
-  --bg: #0d1117;
-  --panel: #151b24;
-  --panel-2: #1d2532;
-  --border: #2a3547;
-  --text: #e7edf7;
-  --muted: #8f9bb3;
-  --accent: #5b8cff;
-  --accent-soft: rgba(91,140,255,.16);
-  --ok: #38c98a;
-  --ok-soft: rgba(56,201,138,.15);
-  --warn: #f5b942;
-  --warn-soft: rgba(245,185,66,.15);
-  --danger: #f06565;
+  --bg: #262626;
+  --chrome: #2c2c2c;
+  --panel: #333333;
+  --panel-2: #3c3c3c;
+  --panel-hover: #464646;
+  --input-bg: #232323;
+  --border: #1d1d1d;
+  --border-hi: #4a4a4a;
+  --text: #dcdcdc;
+  --muted: #9c9c9c;
+  --accent: #4c8fd6;
+  --accent-soft: rgba(76,143,214,.20);
+  --cubism-orange: #e66b4c;
+  --cubism-orange-soft: rgba(230,107,76,.18);
+  --ok: #52c48c;
+  --ok-soft: rgba(82,196,140,.16);
+  --warn: #e0a943;
+  --warn-soft: rgba(224,169,67,.16);
+  --danger: #e05c5c;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; overflow: hidden; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #262626; }
+::-webkit-scrollbar-thumb { background: #4c4c4c; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #5e5e5e; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 12px/1.45 "Segoe UI", "Meiryo UI", "Microsoft YaHei", sans-serif; overflow: hidden; }
 .shell { display: flex; flex-direction: column; height: 100vh; }
 
-/* Global Top Navigation */
-.nav { height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #10151e; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.brand { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; letter-spacing: .01em; }
-.brand-badge { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: #9fc0ff; border: 1px solid rgba(91,140,255,.35); }
-.nav-tabs { display: flex; gap: 6px; margin-left: 8px; }
-.nav-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 500; transition: .15s; }
-.nav-btn:hover { color: var(--text); background: rgba(255,255,255,.04); }
-.nav-btn.active { background: var(--accent-soft); border-color: rgba(91,140,255,.5); color: #fff; }
-.nav-right { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
+/* Global Top Menu / Toolbar (Live2D Cubism 5 Editor style) */
+.nav { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--chrome); border-bottom: 1px solid var(--border); flex-shrink: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); }
+.brand { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 7px; color: #ececec; letter-spacing: .01em; }
+.brand::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--cubism-orange); transform: rotate(45deg); display: inline-block; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.brand-badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 3px; background: var(--cubism-orange-soft); color: #ffab96; border: 1px solid rgba(230,107,76,.45); }
+.nav-tabs { display: flex; gap: 2px; margin-left: 8px; background: #232323; padding: 2px; border-radius: 4px; border: 1px solid var(--border); }
+.nav-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 3px; padding: 4px 11px; font-size: 12px; font-weight: 500; transition: .12s; }
+.nav-btn:hover { color: var(--text); background: rgba(255,255,255,.05); }
+.nav-btn.active { background: #3f3f3f; border-color: var(--border-hi); color: #fff; box-shadow: inset 0 2px 0 var(--cubism-orange); }
+.nav-right { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); display: inline-block; }
 .dot.ready { background: var(--ok); }
 
 /* Views */
 .view { display: none; flex: 1; min-height: 0; overflow: hidden; }
 .view.active { display: flex; }
 
-/* Common controls */
-.btn { cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 500; transition: .15s; }
-.btn:hover { border-color: var(--accent); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.primary:hover { filter: brightness(1.08); }
-.btn.ok { background: var(--ok); border-color: var(--ok); color: #0b1a13; font-weight: 600; }
-.btn.warn { background: var(--warn-soft); border-color: rgba(245,185,66,.5); color: #ffd982; }
+/* Common Cubism-style controls */
+.btn { cursor: pointer; border: 1px solid var(--border); border-top-color: var(--border-hi); background: var(--panel-2); color: var(--text); border-radius: 3px; padding: 5px 10px; font-size: 12px; font-weight: 500; transition: .12s; }
+.btn:hover { background: var(--panel-hover); border-color: #5b5b5b; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: #366da8; border-top-color: #6aaae8; color: #fff; }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.ok { background: #3b9c6e; border-color: #297350; border-top-color: #55bd8b; color: #fff; font-weight: 600; }
+.btn.warn { background: var(--warn-soft); border-color: rgba(224,169,67,.5); color: #f2cb79; }
 input[type="text"], input[type="password"], input[type="number"], select, textarea {
-  width: 100%; background: #0e131b; color: var(--text); border: 1px solid var(--border);
-  border-radius: 8px; padding: 7px 9px; font: inherit;
+  width: 100%; background: var(--input-bg); color: var(--text); border: 1px solid #1b1b1b;
+  border-bottom-color: #444; border-radius: 3px; padding: 5px 8px; font: inherit;
 }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 textarea { resize: vertical; }
-input[type="range"] { flex: 1; accent-color: var(--accent); }
-.sec { margin-bottom: 14px; }
-.sec-title { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
-.card { padding: 12px; border-radius: 10px; background: rgba(0,0,0,.22); border: 1px solid var(--border); }
-.row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.row label { font-size: 12px; color: var(--muted); min-width: 76px; flex-shrink: 0; }
-.chip-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-.chip { cursor: pointer; text-align: left; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12px; transition: .15s; }
-.chip:hover { border-color: var(--accent); }
+input[type="range"] { flex: 1; accent-color: var(--ok); height: 4px; }
+.sec { margin-bottom: 10px; }
+.sec-title { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: #c8c8c8; margin: 0 0 6px; padding: 3px 6px; background: #2b2b2b; border: 1px solid var(--border); border-radius: 3px; display: flex; justify-content: space-between; align-items: center; }
+.card { padding: 9px 10px; border-radius: 3px; background: #2f2f2f; border: 1px solid var(--border); box-shadow: inset 0 1px 0 rgba(255,255,255,.03); }
+.row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.row label { font-size: 11px; color: var(--muted); min-width: 68px; flex-shrink: 0; }
+.chip-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.chip { cursor: pointer; text-align: left; padding: 5px 8px; border-radius: 3px; border: 1px solid var(--border); border-top-color: var(--border-hi); background: var(--panel-2); color: var(--text); font-size: 11px; transition: .12s; }
+.chip:hover { background: var(--panel-hover); }
 .chip.active { border-color: var(--accent); background: var(--accent-soft); color: #fff; }
-.code { font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; color: #b9d2ff; white-space: pre-wrap; word-break: break-all; }
-.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); }
-.badge.ok { background: var(--ok-soft); border-color: rgba(56,201,138,.45); color: #7ef0bb; }
-.badge.warn { background: var(--warn-soft); border-color: rgba(245,185,66,.5); color: #ffd982; }
-.badge.accent { background: var(--accent-soft); border-color: rgba(91,140,255,.45); color: #a7c5ff; }
+.code { font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: #b8d3f2; white-space: pre-wrap; word-break: break-all; }
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: 3px; border: 1px solid var(--border-hi); background: #292929; color: var(--muted); }
+.badge.ok { background: var(--ok-soft); border-color: rgba(82,196,140,.45); color: #83e6b5; }
+.badge.warn { background: var(--warn-soft); border-color: rgba(224,169,67,.5); color: #f2cb79; }
+.badge.accent { background: var(--accent-soft); border-color: rgba(76,143,214,.55); color: #9fcaff; }
 
 /* === VIEW 1: GENERATION STUDIO === */
-.studio-layout { display: grid; grid-template-columns: 410px 1fr; width: 100%; height: 100%; }
-.studio-left { background: var(--panel); border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; }
-.studio-right { display: flex; flex-direction: column; padding: 14px 16px; overflow-y: auto; gap: 12px; }
-.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.mode-card { cursor: pointer; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); transition: .15s; }
-.mode-card:hover { border-color: var(--accent); }
-.mode-card.active { border-color: var(--accent); background: var(--accent-soft); }
-.mode-card .t { font-weight: 600; font-size: 12px; color: #fff; }
-.mode-card .d { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.dropzone { border: 1.5px dashed #394861; border-radius: 10px; padding: 14px; text-align: center; cursor: pointer; background: rgba(0,0,0,.18); transition: .15s; }
-.dropzone:hover, .dropzone.drag { border-color: var(--accent); background: var(--accent-soft); }
-.dropzone img { max-height: 150px; max-width: 100%; border-radius: 8px; margin-top: 8px; display: block; margin-inline: auto; }
-.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 320px; }
-.img-box { display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--border); background: #0c1017; overflow: hidden; }
-.img-box-head { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; background: #131923; }
-.img-box-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; min-height: 290px; background: repeating-conic-gradient(#171d27 0 25%, #11161f 0 50%) 0/20px 20px; }
-.img-box-body img { max-width: 100%; max-height: 440px; object-fit: contain; border-radius: 6px; }
-.empty-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 20px; }
-.gate-banner { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(245,185,66,.5); background: linear-gradient(135deg, rgba(245,185,66,.12), rgba(91,140,255,.08)); }
-.gate-banner.approved { border-color: rgba(56,201,138,.5); background: linear-gradient(135deg, rgba(56,201,138,.12), rgba(91,140,255,.06)); }
-.attempt-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
-.attempt-thumb { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--panel); text-align: center; flex-shrink: 0; width: 78px; }
-.attempt-thumb.active { border-color: var(--accent); background: var(--accent-soft); }
-.attempt-thumb img { width: 68px; height: 84px; object-fit: cover; border-radius: 5px; display: block; }
-.log-box { background: #0a0d12; border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: 170px; overflow-y: auto; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #9fc4ff; white-space: pre-wrap; }
+.studio-layout { display: grid; grid-template-columns: 390px 1fr; width: 100%; height: 100%; }
+.studio-left { background: var(--panel); border-right: 1px solid var(--border); padding: 10px; overflow-y: auto; }
+.studio-right { display: flex; flex-direction: column; padding: 10px 12px; overflow-y: auto; gap: 10px; background: var(--bg); }
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mode-card { cursor: pointer; padding: 7px 8px; border-radius: 3px; border: 1px solid var(--border); border-top-color: var(--border-hi); background: var(--panel-2); transition: .12s; }
+.mode-card:hover { background: var(--panel-hover); }
+.mode-card.active { border-color: var(--cubism-orange); background: var(--cubism-orange-soft); }
+.mode-card .t { font-weight: 600; font-size: 11.5px; color: #f0f0f0; }
+.mode-card .d { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+.dropzone { border: 1px dashed #5a5a5a; border-radius: 3px; padding: 12px; text-align: center; cursor: pointer; background: var(--input-bg); transition: .12s; }
+.dropzone:hover, .dropzone.drag { border-color: var(--cubism-orange); background: var(--cubism-orange-soft); }
+.dropzone img { max-height: 140px; max-width: 100%; border-radius: 2px; margin-top: 6px; display: block; margin-inline: auto; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 310px; }
+.img-box { display: flex; flex-direction: column; border-radius: 3px; border: 1px solid var(--border); background: #2b2b2b; overflow: hidden; }
+.img-box-head { padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 11px; color: #c8c8c8; display: flex; justify-content: space-between; align-items: center; background: #2f2f2f; }
+.img-box-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px; min-height: 280px; background: repeating-conic-gradient(#3b3b3b 0 25%, #323232 0 50%) 0/16px 16px; }
+.img-box-body img { max-width: 100%; max-height: 430px; object-fit: contain; border-radius: 2px; }
+.empty-hint { color: var(--muted); font-size: 11.5px; text-align: center; padding: 18px; }
+.gate-banner { padding: 10px 12px; border-radius: 3px; border: 1px solid rgba(224,169,67,.55); background: #363228; }
+.gate-banner.approved { border-color: rgba(82,196,140,.5); background: #27362e; }
+.attempt-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.attempt-thumb { cursor: pointer; border: 1px solid var(--border); border-radius: 3px; padding: 3px; background: var(--panel); text-align: center; flex-shrink: 0; width: 74px; }
+.attempt-thumb.active { border-color: var(--cubism-orange); background: var(--cubism-orange-soft); }
+.attempt-thumb img { width: 66px; height: 82px; object-fit: cover; border-radius: 2px; display: block; }
+.log-box { background: #1e1e1e; border: 1px solid var(--border); border-radius: 3px; padding: 8px; max-height: 165px; overflow-y: auto; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #b7cde6; white-space: pre-wrap; }
+.token-hud { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 7px 9px; border-radius: 3px; background: #2a2a2a; border: 1px solid var(--border); box-shadow: inset 0 1px 0 rgba(255,255,255,.03); font-variant-numeric: tabular-nums; }
+.token-cell { display: flex; flex-direction: column; gap: 3px; padding: 4px 8px; border-radius: 2px; background: #232323; border: 1px solid #333; }
+.token-cell-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.token-label { font-size: 10.5px; color: var(--muted); }
+.token-val { font: 600 12.5px/1.2 ui-monospace, Consolas, monospace; color: #e8e8e8; }
+.token-val.ok { color: var(--ok); }
+.token-val.accent { color: #7bb8f7; }
+.token-sub { font: 10.5px/1.3 ui-monospace, Consolas, monospace; color: #8c8c8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx-track { height: 4px; border-radius: 2px; background: #343434; overflow: hidden; margin-top: 2px; }
+.ctx-fill { height: 100%; width: 0%; background: var(--accent); transition: width .25s ease, background .25s ease; }
 
-/* === VIEW 2: STANDALONE AGENT (DSH-FREE) === */
-.agent-layout { display: grid; grid-template-columns: 330px 1fr; width: 100%; height: 100%; }
-.agent-side { background: var(--panel); border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; }
-.agent-main { display: flex; flex-direction: column; height: 100%; padding: 14px 16px; gap: 10px; }
-.chat-stream { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
-.bubble { max-width: 82%; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; line-height: 1.5; }
-.bubble.user { align-self: flex-end; background: var(--accent-soft); border-color: rgba(91,140,255,.45); }
-.bubble.bot { align-self: flex-start; }
-.bubble .tool-log { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: #0c1017; font: 11px/1.4 ui-monospace, Consolas, monospace; color: #8fb8ff; }
-.chat-input-bar { display: flex; gap: 8px; }
-
-/* === VIEW 3: LIVE2D PREVIEW & LLM SEMANTIC === */
-.preview-layout { display: grid; grid-template-columns: 1fr 390px; width: 100%; height: 100%; }
-.stage-wrap { position: relative; display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 50% 35%, #1d2534 0%, #0f131a 72%); }
-.stage-wrap.bg-checker { background: repeating-conic-gradient(#d8dee9 0 25%, #eceff4 0 50%) 0/24px 24px; }
-.stage-wrap.bg-light { background: linear-gradient(180deg, #f3f5f9 0%, #e4e9f2 100%); }
+/* === VIEW 2: LIVE2D PREVIEW & PARAMETER PALETTE === */
+.preview-layout { display: grid; grid-template-columns: 1fr 370px; width: 100%; height: 100%; }
+.stage-wrap { position: relative; display: flex; flex-direction: column; overflow: hidden; background: repeating-conic-gradient(#383838 0 25%, #303030 0 50%) 0/20px 20px; }
+.stage-wrap.bg-checker { background: repeating-conic-gradient(#d8d8d8 0 25%, #ededed 0 50%) 0/20px 20px; }
+.stage-wrap.bg-light { background: #e6e6e6; }
 .stage-wrap.bg-green { background: #00b140; }
-.topbar { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
-.pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 999px; background: rgba(15,19,26,.78); border: 1px solid rgba(255,255,255,.1); backdrop-filter: blur(8px); font-size: 12px; color: var(--text); }
-.toolbar-btns { pointer-events: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-.icon-btn { cursor: pointer; border: 1px solid rgba(255,255,255,.12); background: rgba(15,19,26,.78); color: var(--text); border-radius: 8px; padding: 5px 9px; font-size: 12px; backdrop-filter: blur(8px); }
-.icon-btn:hover, .icon-btn.active { border-color: var(--accent); background: rgba(91,140,255,.22); }
+.topbar { position: absolute; top: 8px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
+.pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 3px; background: rgba(38,38,38,.90); border: 1px solid #1b1b1b; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); font-size: 11px; color: var(--text); }
+.toolbar-btns { pointer-events: auto; display: flex; gap: 4px; flex-wrap: wrap; }
+.icon-btn { cursor: pointer; border: 1px solid #1b1b1b; border-top-color: #4f4f4f; background: rgba(54,54,54,.92); color: var(--text); border-radius: 3px; padding: 4px 8px; font-size: 11px; }
+.icon-btn:hover, .icon-btn.active { border-color: var(--accent); background: rgba(76,143,214,.32); color: #fff; }
 canvas#view { width: 100%; height: 100%; display: block; cursor: grab; }
 canvas#view:active { cursor: grabbing; }
-.subtitle { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: min(82%, 640px); padding: 10px 18px; border-radius: 14px; background: rgba(12,16,23,.82); border: 1px solid rgba(255,255,255,.12); color: #fff; font-size: 15px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .22s; }
+.subtitle { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: min(82%, 640px); padding: 8px 14px; border-radius: 4px; background: rgba(32,32,32,.90); border: 1px solid #4e4e4e; color: #fff; font-size: 14px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .subtitle.show { opacity: 1; }
 .dock { display: flex; flex-direction: column; height: 100%; background: var(--panel); border-left: 1px solid var(--border); overflow: hidden; }
-.dock-head { padding: 10px 14px 8px; border-bottom: 1px solid var(--border); }
-.subtabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: rgba(0,0,0,.15); }
-.subtab-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 8px; padding: 6px; font-size: 12px; }
-.subtab-btn.active { background: var(--accent-soft); border-color: rgba(91,140,255,.45); color: #fff; }
-.subtab-pane { display: none; flex: 1; overflow-y: auto; padding: 12px 14px 20px; }
+.dock-head { padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--chrome); }
+.subtabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: #292929; }
+.subtab-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 3px; padding: 5px; font-size: 11.5px; }
+.subtab-btn.active { background: #3f3f3f; border-color: var(--border-hi); color: #fff; box-shadow: inset 0 2px 0 var(--accent); }
+.subtab-pane { display: none; flex: 1; overflow-y: auto; padding: 10px 10px 18px; }
 .subtab-pane.active { display: block; }
-.gaze-pad { position: relative; width: 100%; height: 88px; border-radius: 10px; border: 1px solid var(--border); background: radial-gradient(circle at 50% 50%, #243047 0%, #111620 80%); cursor: crosshair; }
-.gaze-cross-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255,255,255,.1); }
-.gaze-cross-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.1); }
-.gaze-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(91,140,255,.25); left: 50%; top: 50%; pointer-events: none; }
-.slider-item { display: grid; grid-template-columns: 124px 1fr 44px; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 11px; }
-.slider-item .pid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c7d1e3; }
-.slider-item .val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.toggle-row { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.toggle-row label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.gaze-pad { position: relative; width: 100%; height: 84px; border-radius: 3px; border: 1px solid var(--border); background: #242424; cursor: crosshair; }
+.gaze-cross-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255,255,255,.12); }
+.gaze-cross-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.12); }
+.gaze-dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(82,196,140,.28); left: 50%; top: 50%; pointer-events: none; }
+.slider-item { display: grid; grid-template-columns: 122px 1fr 42px; align-items: center; gap: 6px; margin-bottom: 4px; padding: 2px 4px; border-radius: 2px; background: #2c2c2c; font-size: 11px; }
+.slider-item .pid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d0d0d0; }
+.slider-item .val { text-align: right; color: var(--ok); font-variant-numeric: tabular-nums; font-family: ui-monospace, Consolas, monospace; }
+.toggle-row { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.toggle-row label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 @media (max-width: 960px) {
-  .studio-layout, .agent-layout, .preview-layout { grid-template-columns: 1fr; }
+  .studio-layout, .preview-layout { grid-template-columns: 1fr; }
 }
 </style>
 </head>
@@ -219,8 +230,26 @@ canvas#view:active { cursor: grabbing; }
               <button id="btnSaveProviders" class="btn primary" style="flex:1;">保存到 config/gen_providers.json</button>
             </div>
           </div>
-          <div class="toggle-row" style="margin-top:6px;">
-            <label><input id="chkHfZeroGpu" type="checkbox" checked> 使用 HF 专享 L40S GPU（默认推荐，推完自动暂停）</label>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+            <div class="row" style="margin-bottom:6px;">
+              <label>推理用卡</label>
+              <select id="selComputeBackend">
+                <option value="hf_l40s">HF 专享 L40S（推荐，推完自动暂停）</option>
+                <option value="hf_a10g">HF 专享 A10G Large（24GB，推完自动暂停）</option>
+                <option value="hf_a100">HF 专享 A100 Large（80GB，推完自动暂停）</option>
+                <option value="hf_zerogpu">HF ZeroGPU（使用每日免费额度）</option>
+                <option value="local">本机显卡（Local GPU）</option>
+              </select>
+            </div>
+            <div id="zeroGpuQuotaBox" style="font-size:11px;color:var(--muted);background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:7px;padding:6px 8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <span id="zeroGpuQuotaText">正在查询 HF ZeroGPU 剩余额度…</span>
+                <button id="btnRefreshQuota" class="btn" style="padding:2px 6px;font-size:10px;">刷新额度</button>
+              </div>
+              <div style="height:5px;background:rgba(255,255,255,0.08);border-radius:4px;overflow:hidden;margin-top:5px;">
+                <div id="zeroGpuQuotaBar" style="height:100%;width:0%;background:#46d39a;transition:width .3s;"></div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -238,8 +267,8 @@ canvas#view:active { cursor: grabbing; }
             </div>
           </div>
           <div id="promptWrap" style="margin-bottom:8px;">
-            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">角色设计提示词（自行设计必填 / 图生图可选补充）</label>
-            <textarea id="inpDesignPrompt" rows="3" placeholder="例如：银发蓝瞳双马尾水手服美少女，头戴蝴蝶结发饰，清透日系赛璐璐画风，正面全身自然站立"></textarea>
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">角色设计提示词（图生图可留空：留空时自动由配置的 API Key 模型看图编写；自行设计必填）</label>
+            <textarea id="inpDesignPrompt" rows="3" placeholder="上传图片后可直接留空，系统会自动调用你配置的 API Key 看图编写正面化提示词；也可以填写补充要求（如：保留猫耳帽与围巾）"></textarea>
           </div>
           <div class="row">
             <label>输出画幅</label>
@@ -271,6 +300,31 @@ canvas#view:active { cursor: grabbing; }
           </div>
         </div>
 
+        <!-- DSH-style Per-Project Token / Cache Hit / Context Length HUD -->
+        <div id="tokenHudBar" class="token-hud">
+          <div class="token-cell">
+            <div class="token-cell-top">
+              <span class="token-label">项目总 Token</span>
+              <span id="hudTotalTokens" class="token-val">0</span>
+            </div>
+            <div id="hudTokenBreakdown" class="token-sub">输入 0 · 输出 0 · 0 次调用</div>
+          </div>
+          <div class="token-cell">
+            <div class="token-cell-top">
+              <span class="token-label">缓存命中率</span>
+              <span id="hudCacheRate" class="token-val ok">0.0%</span>
+            </div>
+            <div id="hudCacheBreakdown" class="token-sub">命中 0 · 未命中 0</div>
+          </div>
+          <div class="token-cell">
+            <div class="token-cell-top">
+              <span class="token-label">上下文长度</span>
+              <span id="hudCtxVal" class="token-val accent">0 / 128k (0.0%)</span>
+            </div>
+            <div class="ctx-track"><div id="hudCtxFill" class="ctx-fill"></div></div>
+          </div>
+        </div>
+
         <!-- Pre-Split User Approval Gate Banner -->
         <div id="gatePanel" class="gate-banner" style="display:none;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
@@ -292,8 +346,17 @@ canvas#view:active { cursor: grabbing; }
 
         <!-- Embedded Background Agent Pipeline Progress -->
         <div id="autoPipeBar" class="card" style="display:none;">
-          <div class="sec-title" style="margin-bottom:6px;"><span>自动制作管线进度</span><span id="pipePhaseBadge" class="badge accent">就绪</span></div>
-          <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;"></div>
+          <div class="sec-title" style="margin-bottom:6px;">
+            <span>自动制作管线进度</span>
+            <span style="display:flex;gap:6px;align-items:center;">
+              <span id="pipeElapsedBadge" class="badge">00:00</span>
+              <span id="pipePhaseBadge" class="badge accent">就绪</span>
+            </span>
+          </div>
+          <div id="pipeDetailBanner" style="font-size:11.5px;color:#d6e7fa;background:#263240;border:1px solid #3a5778;border-radius:3px;padding:7px 10px;margin-bottom:8px;line-height:1.45;">
+            准备就绪…
+          </div>
+          <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;"></div>
         </div>
 
         <!-- Reference vs Generated Comparison -->
@@ -570,6 +633,37 @@ async function uploadFile(file) {
   reader.readAsDataURL(file);
 }
 
+function fmtTok(n) {
+  const v = Number(n) || 0;
+  if (v >= 1000000) return (v / 1000000).toFixed(2) + 'M';
+  if (v >= 1000) return (v / 1000).toFixed(1) + 'k';
+  return String(v);
+}
+
+function renderTokenHud(u) {
+  const usage = u || {};
+  const total = Number(usage.total_tokens) || 0;
+  const promptTok = Number(usage.total_prompt_tokens) || 0;
+  const compTok = Number(usage.total_completion_tokens) || 0;
+  const calls = Number(usage.calls) || 0;
+  const hit = Number(usage.total_cache_hit_tokens) || 0;
+  const miss = Number(usage.total_cache_miss_tokens) || 0;
+  const hitRate = Number(usage.cache_hit_rate_pct) || 0;
+  const ctxCur = Number(usage.last_context_tokens) || 0;
+  const ctxLim = Number(usage.context_limit_tokens) || 128000;
+  const ctxPct = Number(usage.context_pct) || (ctxLim > 0 ? Math.min(100, ctxCur / ctxLim * 100) : 0);
+
+  $('#hudTotalTokens').textContent = fmtTok(total);
+  $('#hudTokenBreakdown').textContent = `输入 ${fmtTok(promptTok)} · 输出 ${fmtTok(compTok)} · ${calls} 次调用`;
+  $('#hudCacheRate').textContent = `${hitRate.toFixed(1)}%`;
+  $('#hudCacheRate').className = 'token-val ' + (hitRate >= 40 ? 'ok' : (hitRate > 0 ? 'accent' : ''));
+  $('#hudCacheBreakdown').textContent = `命中 ${fmtTok(hit)} · 未命中 ${fmtTok(miss)}`;
+  $('#hudCtxVal').textContent = `${fmtTok(ctxCur)} / ${fmtTok(ctxLim)} (${ctxPct.toFixed(1)}%)`;
+  const fill = $('#hudCtxFill');
+  fill.style.width = `${Math.min(100, Math.max(0, ctxPct)).toFixed(1)}%`;
+  fill.style.background = ctxPct >= 85 ? 'var(--danger)' : (ctxPct >= 60 ? 'var(--warn)' : 'var(--accent)');
+}
+
 async function refreshProjects(selectName = null) {
   const res = await fetch('/api/studio/projects').then(r => r.json());
   const sel = $('#existingProjectSelect');
@@ -578,7 +672,8 @@ async function refreshProjects(selectName = null) {
     const opt = document.createElement('option');
     opt.value = p.project;
     const tag = p.waiting_user_approval ? '⏸ 待放行' : (p.split_completed ? '✅ 已拆层' : `a0${p.current_attempt}`);
-    opt.textContent = `${p.project} [${p.gen_mode} · ${p.provider} · ${tag}]`;
+    const tokTag = (p.total_tokens > 0) ? ` · ${fmtTok(p.total_tokens)} tok` : '';
+    opt.textContent = `${p.project} [${p.gen_mode} · ${p.provider} · ${tag}${tokTag}]`;
     sel.append(opt);
   }
   if (selectName) {
@@ -617,6 +712,7 @@ async function loadProjectStatus(project) {
     st.split_completed ? `<span class="badge ok">🧩 已完成 SeeThrough 拆层</span>` : '',
   ].filter(Boolean).join(' ');
   $('#curProjBadges').innerHTML = badges;
+  renderTokenHud(st.token_usage);
 
   if (st.reference_rel) {
     $('#refBoxBody').innerHTML = `<img src="/ws/${st.reference_rel}?t=${Date.now()}" alt="参考图">`;
@@ -664,17 +760,45 @@ async function loadProjectStatus(project) {
 async function pollJob(jobId, project) {
   studioState.activeJobId = jobId;
   $('#jobStatusBadge').className = 'badge warn';
-  $('#jobStatusBadge').textContent = '运行中: ' + jobId;
+  $('#jobStatusBadge').textContent = '运行中';
+  $('#autoPipeBar').style.display = 'block';
+  let lastPhase = '';
+  const startLocal = Date.now();
+  const fmtTime = (sec) => {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60), r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  };
   while (true) {
     const j = await fetch('/api/studio/job?id=' + encodeURIComponent(jobId)).then(r => r.json());
+    const elapsedSec = j.started_ts ? (Date.now() / 1000 - j.started_ts) : ((Date.now() - startLocal) / 1000);
+    $('#pipeElapsedBadge').textContent = '已耗时 ' + fmtTime(elapsedSec);
+    if (j.token_usage) {
+      renderTokenHud(j.token_usage);
+    }
+    if (j.step_detail) {
+      $('#pipeDetailBanner').textContent = (j.status === 'running' ? '⏳ ' : (j.status === 'completed' ? '' : '❌ ')) + j.step_detail;
+    }
     if (j.steps && j.steps.length) {
       $('#autoPipeBar').style.display = 'block';
-      $('#pipePhaseBadge').textContent = j.status === 'running' ? ('执行中: ' + j.phase) : j.status;
+      const doneCnt = j.steps.filter(s => s.status === 'done').length;
+      const curIdx = j.steps.findIndex(s => s.status === 'running');
+      $('#pipePhaseBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : (j.status === 'failed' ? 'warn' : 'accent'));
+      $('#pipePhaseBadge').textContent = j.status === 'running'
+        ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${j.steps.length})`
+        : (j.status === 'completed' ? `全部完成 (${j.steps.length}/${j.steps.length})` : '执行失败');
       $('#pipeStepsRow').innerHTML = j.steps.map(s => {
-        const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'warn' : (s.status === 'failed' ? 'warn' : ''));
+        const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'accent' : (s.status === 'failed' ? 'warn' : ''));
         const icon = s.status === 'done' ? '✅' : (s.status === 'running' ? '⏳' : (s.status === 'failed' ? '❌' : '○'));
-        return `<div class="badge ${cls}" style="justify-content:center;padding:6px 8px;">${icon} ${s.label}</div>`;
+        return `<div class="badge ${cls}" style="justify-content:center;padding:6px 6px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${icon} ${s.label}</div>`;
       }).join('');
+    }
+    // Mid-job refresh when image generation finishes so user sees the generated character right away
+    if (j.phase && j.phase !== lastPhase) {
+      if (['qwen_qa', 'split', 'qa'].includes(j.phase)) {
+        loadProjectStatus(project).catch(() => {});
+      }
+      lastPhase = j.phase;
     }
     if (j.logs) {
       $('#studioLog').textContent = j.logs.join('\n');
@@ -699,18 +823,25 @@ $('#btnStartGen').onclick = async () => {
     input_path: studioState.uploadedPath,
     design_prompt: $('#inpDesignPrompt').value.trim(),
     canvas: $('#selCanvas').value,
-    use_hf_zerogpu: $('#chkHfZeroGpu').checked,
+    compute_backend: $('#selComputeBackend').value,
   };
-  $('#studioLog').textContent = '正在创建项目并提交生图任务…';
+  $('#autoPipeBar').style.display = 'block';
+  $('#pipeDetailBanner').textContent = '⏳ 正在创建项目目录并提交任务…';
+  $('#studioLog').textContent = '正在创建项目并提交任务…';
   const res = await fetch('/api/studio/create_generate', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   }).then(r => r.json());
   if (!res.ok) {
+    $('#pipeDetailBanner').textContent = '❌ 启动失败：' + res.error;
     appendStudioLog('启动失败: ' + res.error);
     return;
   }
-  appendStudioLog(`已创建项目 ${res.project}，启动生图任务 ${res.job_id}`);
+  if (res.renamed_from) {
+    $('#inpProject').value = res.project;
+    appendStudioLog(`原项目名 "${res.renamed_from}" 已存在，已自动新建为 "${res.project}"（不覆盖旧数据）`);
+  }
+  appendStudioLog(`已创建项目 ${res.project}，开始执行任务 ${res.job_id}`);
   pollJob(res.job_id, res.project);
 };
 
@@ -728,10 +859,10 @@ $('#btnApproveAndSplit').onclick = async () => {
   if (!studioState.activeProject) return;
   const res = await fetch('/api/studio/approve', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: true, use_hf_zerogpu: $('#chkHfZeroGpu').checked }),
+    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: true, compute_backend: $('#selComputeBackend').value }),
   }).then(r => r.json());
   if (!res.ok) { appendStudioLog('操作失败: ' + res.error); return; }
-  appendStudioLog('✅ 已放行，内置后台 Agent 自动接管拆层质检与绑定：' + res.job_id);
+  appendStudioLog('✅ 已放行，后台 Agent 自动接管拆层质检与绑定：' + res.job_id);
   pollJob(res.job_id, studioState.activeProject);
 };
 
@@ -745,7 +876,7 @@ $('#btnReviseGen').onclick = async () => {
       project: studioState.activeProject,
       notes,
       prefix: $('#inpRevisePrefix').value.trim() || (notes + '，'),
-      use_hf_zerogpu: $('#chkHfZeroGpu').checked,
+      compute_backend: $('#selComputeBackend').value,
     }),
   }).then(r => r.json());
   if (!res.ok) { appendStudioLog('修图启动失败: ' + res.error); return; }
@@ -759,7 +890,7 @@ $('#btnRunSplit').onclick = async () => {
   if (!studioState.activeProject) return;
   const res = await fetch('/api/studio/split', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project: studioState.activeProject, use_hf_zerogpu: $('#chkHfZeroGpu').checked }),
+    body: JSON.stringify({ project: studioState.activeProject, compute_backend: $('#selComputeBackend').value }),
   }).then(r => r.json());
   if (!res.ok) { appendStudioLog('拆层启动失败: ' + res.error); return; }
   pollJob(res.job_id, studioState.activeProject);
@@ -1283,10 +1414,49 @@ async function initPreview() {
   requestAnimationFrame(tick);
 }
 
+async function refreshZeroGpuQuota() {
+  const txt = $('#zeroGpuQuotaText');
+  const bar = $('#zeroGpuQuotaBar');
+  if (!txt || !bar) return;
+  txt.textContent = '正在查询 HF ZeroGPU 剩余额度…';
+  try {
+    const q = await fetch('/api/studio/hf_quota').then(r => r.json());
+    if (!q.ok) {
+      txt.textContent = 'ZeroGPU 额度：' + (q.error || '查询失败');
+      bar.style.width = '0%';
+      bar.style.background = '#666';
+      return;
+    }
+    const pct = clamp(Number(q.remaining_pct || 0), 0, 100);
+    bar.style.width = pct + '%';
+    bar.style.background = pct > 20 ? '#52c48c' : (pct > 0 ? '#e0a943' : '#e05c5c');
+    let resetStr = '';
+    if (q.resets_at) {
+      try {
+        const d = new Date(q.resets_at);
+        resetStr = ` · 重置 ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      } catch (e) {}
+    }
+    if (q.is_exhausted) {
+      const over = q.overquota_used_minutes > 0 ? `，已超额 ${q.overquota_used_minutes} 分钟` : '';
+      txt.innerHTML = `<span style="color:#f08888;">ZeroGPU 剩余 0 / ${q.base_minutes} 分钟${over}${resetStr}</span>`;
+    } else {
+      txt.innerHTML = `<span style="color:#83e6b5;">ZeroGPU 剩余 ${q.current_minutes} / ${q.base_minutes} 分钟 (${pct}%)${resetStr}</span>`;
+    }
+  } catch (err) {
+    txt.textContent = 'ZeroGPU 额度查询失败';
+  }
+}
+$('#btnRefreshQuota').onclick = refreshZeroGpuQuota;
+
 async function loadEnvStatus() {
   const st = await fetch('/api/studio/env').then(r => r.json());
   $('#envApiBase').value = st.agent_api_base || '';
   $('#envApiModel').value = st.agent_model || '';
+  if (st.hf_backend && $('#selComputeBackend')) {
+    const validVals = Array.from($('#selComputeBackend').options).map(o => o.value);
+    if (validVals.includes(st.hf_backend)) $('#selComputeBackend').value = st.hf_backend;
+  }
   const b = $('#envKeyBadge');
   if (st.agent_key_set) {
     b.className = 'badge ok';
@@ -1310,6 +1480,7 @@ $('#btnSaveEnv').onclick = async () => {
     $('#envApiKey').value = '';
     $('#envHfToken').value = '';
     await loadEnvStatus();
+    refreshZeroGpuQuota();
     appendStudioLog('已更新本地 .env 环境配置。');
   } else {
     appendStudioLog('保存 .env 失败: ' + res.error);
@@ -1321,7 +1492,7 @@ async function boot() {
   const health = await fetch('/api/health').then(r => r.json());
   $('#globalDot').classList.add('ready');
   $('#globalStatus').textContent = health.model ? `在线 · 模型 ${health.model}` : '在线 · 生图工作台就绪';
-  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(), loadModelList()]);
+  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(), loadModelList(), refreshZeroGpuQuota()]);
 
   try {
     const es = new EventSource('/api/events');

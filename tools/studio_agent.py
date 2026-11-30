@@ -192,6 +192,7 @@ def get_project_status(project: str) -> dict:
     split_receipt = run / 'raw/splited' / vid / f'a{cur_attempt:02d}' / 'execution-receipt.json'
     audit_file = run / 'processed/config/auto_pipeline_audit.json'
     audit = json.loads(audit_file.read_text(encoding='utf-8-sig')) if audit_file.is_file() else None
+    tok_usage = read_project_token_usage(run)
     latest_sha = attempts[-1]['sha256'] if attempts else None
     user_approved = bool(rev.get('user_approved') and latest_sha and rev.get('user_approved_sha256') == latest_sha)
     waiting_approval = bool(plan.get('require_user_approval') and attempts and not user_approved)
@@ -213,6 +214,7 @@ def get_project_status(project: str) -> dict:
         'review': rev,
         'split_completed': split_receipt.is_file(),
         'pipeline_audit': audit,
+        'token_usage': tok_usage,
     }
 
 
@@ -233,6 +235,7 @@ def list_projects() -> list[dict]:
                     'user_approved': st['user_approved'],
                     'split_completed': st['split_completed'],
                     'latest_image_rel': st['latest_image_rel'],
+                    'total_tokens': int((st.get('token_usage') or {}).get('total_tokens') or 0),
                 })
             except Exception:
                 continue
@@ -529,6 +532,7 @@ def compose_qwen_prompt_with_ds(
     user_notes: str = '',
     revision_notes: str = '',
     prev_image: Path | None = None,
+    project: str | Path | None = None,
 ) -> dict:
     """Have multimodal DeepSeek (deepseek-flash) look at the reference image and write a clean,
     character-accurate orthographic Live2D Qwen prompt with ZERO irrelevant accessory priming.
@@ -579,6 +583,8 @@ def compose_qwen_prompt_with_ds(
         api_base=api_base,
         api_key=api_key,
         model=model,
+        project=project,
+        stage='compose_prompt',
     )
     msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
     prompt_text = (msg.get('content') or '').strip()
@@ -715,6 +721,7 @@ def review_qwen_image_with_ds(
     gen_image: Path,
     current_prompt: str = '',
     canvas: tuple[int, int] = (1376, 2368),
+    project: str | Path | None = None,
 ) -> dict:
     """Have multimodal DeepSeek (deepseek-flash) visually compare the generated qwen.png AND its
     high-res face horizontal-grid + 4x left/right hand zoom sheet against the reference image BEFORE
@@ -787,6 +794,8 @@ def review_qwen_image_with_ds(
         api_base=api_base,
         api_key=api_key,
         model=model,
+        project=project,
+        stage='vision_qa',
     )
     msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
     parsed = _extract_json_object(msg.get('content') or '')
@@ -808,6 +817,7 @@ def review_qwen_image_with_ds(
             canvas=canvas,
             revision_notes='；'.join(issues) or '彻底扶正头部使双瞳严格水平不歪头、双手自然微拢画好清晰5根手指不畸形、保持正常5头身比例',
             prev_image=gen_image,
+            project=project,
         )
         if comp.get('ok'):
             revised_prompt = comp['prompt']
@@ -828,7 +838,7 @@ def review_qwen_image_with_ds(
     }
 
 
-def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tuple[int, Path]]) -> dict:
+def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tuple[int, Path]], project: str | Path | None = None) -> dict:
     """When multiple Qwen attempts exist without an outright pass, let multimodal deepseek-flash
     visually compare them side-by-side against the reference and pick the objectively best attempt.
     """
@@ -869,6 +879,8 @@ def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tu
         api_base=api_base,
         api_key=api_key,
         model=model,
+        project=project,
+        stage='select_best',
     )
     msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
     parsed = _extract_json_object(msg.get('content') or '')
@@ -897,7 +909,105 @@ def _free_local_comfy_vram(log_fn=None):
         pass
 
 
-def _call_deepseek_chat(messages: list[dict], tools: list[dict], api_base: str, api_key: str, model: str) -> dict:
+_TOKEN_LOCK = threading.Lock()
+
+
+def _default_token_usage() -> dict:
+    ctx_limit = int(os.environ.get('LIVE2D_AGENT_CONTEXT_LIMIT', '128000') or 128000)
+    return {
+        'calls': 0,
+        'model': '',
+        'total_prompt_tokens': 0,
+        'total_completion_tokens': 0,
+        'total_tokens': 0,
+        'total_cache_hit_tokens': 0,
+        'total_cache_miss_tokens': 0,
+        'cache_hit_rate_pct': 0.0,
+        'last_prompt_tokens': 0,
+        'last_completion_tokens': 0,
+        'last_context_tokens': 0,
+        'max_context_tokens': 0,
+        'context_limit_tokens': ctx_limit,
+        'context_pct': 0.0,
+        'updated_utc': None,
+        'history': [],
+    }
+
+
+def read_project_token_usage(project: str | Path) -> dict:
+    run = project if isinstance(project, Path) else _safe_project_dir(str(project))
+    p = run / 'processed/config/token_usage.json'
+    if not p.is_file():
+        return _default_token_usage()
+    try:
+        data = json.loads(p.read_text(encoding='utf-8-sig'))
+        base = _default_token_usage()
+        base.update(data)
+        return base
+    except Exception:
+        return _default_token_usage()
+
+
+def record_project_token_usage(project: str | Path | None, usage: dict | None, model: str = '', stage: str = 'chat') -> dict | None:
+    if not project or not isinstance(usage, dict):
+        return None
+    run = project if isinstance(project, Path) else _safe_project_dir(str(project))
+    p = run / 'processed/config/token_usage.json'
+    prompt_t = int(usage.get('prompt_tokens') or 0)
+    comp_t = int(usage.get('completion_tokens') or 0)
+    total_t = int(usage.get('total_tokens') or (prompt_t + comp_t))
+    cache_hit = usage.get('prompt_cache_hit_tokens')
+    if cache_hit is None:
+        cache_hit = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
+    cache_hit = int(cache_hit or 0)
+    cache_miss = usage.get('prompt_cache_miss_tokens')
+    cache_miss = int(cache_miss) if cache_miss is not None else max(0, prompt_t - cache_hit)
+    ctx_t = prompt_t + comp_t
+
+    with _TOKEN_LOCK:
+        st = read_project_token_usage(run)
+        st['calls'] = int(st.get('calls') or 0) + 1
+        if model:
+            st['model'] = model
+        st['total_prompt_tokens'] = int(st.get('total_prompt_tokens') or 0) + prompt_t
+        st['total_completion_tokens'] = int(st.get('total_completion_tokens') or 0) + comp_t
+        st['total_tokens'] = int(st.get('total_tokens') or 0) + total_t
+        st['total_cache_hit_tokens'] = int(st.get('total_cache_hit_tokens') or 0) + cache_hit
+        st['total_cache_miss_tokens'] = int(st.get('total_cache_miss_tokens') or 0) + cache_miss
+        denom = max(1, st['total_prompt_tokens'])
+        st['cache_hit_rate_pct'] = round(st['total_cache_hit_tokens'] / denom * 100.0, 1)
+        st['last_prompt_tokens'] = prompt_t
+        st['last_completion_tokens'] = comp_t
+        st['last_context_tokens'] = ctx_t
+        st['max_context_tokens'] = max(int(st.get('max_context_tokens') or 0), ctx_t)
+        ctx_limit = int(st.get('context_limit_tokens') or 128000)
+        st['context_pct'] = round(ctx_t / max(1, ctx_limit) * 100.0, 1)
+        st['updated_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        hist = list(st.get('history') or [])[-49:]
+        hist.append({
+            'stage': stage,
+            'prompt': prompt_t,
+            'completion': comp_t,
+            'cache_hit': cache_hit,
+            'context': ctx_t,
+            'utc': st['updated_utc'],
+        })
+        st['history'] = hist
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(st, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        return st
+
+
+def _call_deepseek_chat(
+    messages: list[dict],
+    tools: list[dict],
+    api_base: str,
+    api_key: str,
+    model: str,
+    *,
+    project: str | Path | None = None,
+    stage: str = 'chat',
+) -> dict:
     url = api_base.rstrip('/') + '/chat/completions'
     body: dict = {
         'model': model,
@@ -921,7 +1031,10 @@ def _call_deepseek_chat(messages: list[dict], tools: list[dict], api_base: str, 
         )
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
-                return json.loads(resp.read().decode('utf-8'))
+                data = json.loads(resp.read().decode('utf-8'))
+                if project and isinstance(data, dict) and data.get('usage'):
+                    record_project_token_usage(project, data.get('usage'), model=model, stage=stage)
+                return data
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode('utf-8', errors='replace')[:600]
             if exc.code >= 500 and attempt_idx < 2:
@@ -982,21 +1095,54 @@ class JobRunner:
             rec['logs'].append(line.rstrip('\r\n'))
         return proc.wait()
 
-    def start_async(self, kind: str, project: str, commands: list[list[str]], extra_env: dict | None = None, auto_chain_pipeline: bool = False) -> dict:
+    def start_async(
+        self,
+        kind: str,
+        project: str,
+        commands: list[list[str]],
+        extra_env: dict | None = None,
+        auto_chain_pipeline: bool = False,
+        compose_prompt_opts: dict | None = None,
+    ) -> dict:
         job_id = f'{kind}_{int(time.time())}_{len(self.jobs) + 1}'
+        init_steps: list[dict] = []
+        if kind == 'generate':
+            init_steps = [
+                {'id': 'prompt', 'label': '1. 看图编写提示词', 'status': 'pending'},
+                {'id': 'generate', 'label': '2. 生成正面立绘', 'status': 'pending'},
+                {'id': 'qwen_qa', 'label': '3. 4格视觉质检', 'status': 'pending'},
+            ]
+            if auto_chain_pipeline:
+                init_steps.extend([
+                    {'id': 'split', 'label': '4. SeeThrough 拆层', 'status': 'pending'},
+                    {'id': 'qa', 'label': '5. Ultra-4K 升清修补', 'status': 'pending'},
+                    {'id': 'psd', 'label': '6. 封装 4K PSD', 'status': 'pending'},
+                    {'id': 'rig', 'label': '7. Cubism 原生绑定', 'status': 'pending'},
+                    {'id': 'verify', 'label': '8. SDK 验收与预览', 'status': 'pending'},
+                ])
         rec = {
             'job_id': job_id,
             'kind': kind,
             'project': project,
             'status': 'running',
-            'phase': kind,
+            'phase': 'prompt' if compose_prompt_opts else kind,
+            'steps': init_steps,
+            'step_detail': '正在初始化任务环境，请稍候…',
             'logs': [],
+            'started_ts': time.time(),
             'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'finished_utc': None,
             'error': None,
         }
         with self._lock:
             self.jobs[job_id] = rec
+
+        def set_step(sid: str, status: str, detail: str | None = None):
+            for s in rec['steps']:
+                if s['id'] == sid:
+                    s['status'] = status
+            if detail:
+                rec['step_detail'] = detail
 
         def worker():
             env = os.environ.copy()
@@ -1005,6 +1151,49 @@ class JobRunner:
             hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'hf_l40s').strip().lower()
             use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
             try:
+                if kind == 'generate' and compose_prompt_opts:
+                    rec['phase'] = 'prompt'
+                    user_notes = (compose_prompt_opts.get('user_notes') or '').strip()
+                    rev_notes = (compose_prompt_opts.get('revision_notes') or '').strip()
+                    _, api_key, api_model = _get_agent_credentials()
+                    if api_key:
+                        mode_hint = '提示词留空，正由已配置的 API Key 模型看图自动编写正面化提示词' if (not user_notes and not rev_notes) else '正由已配置的 API Key 模型结合你的补充意见看图润色提示词'
+                        set_step('prompt', 'running', f'第 1 步：{mode_hint} ({api_model}，约 5–15 秒)…')
+                        rec['logs'].append(f'[Prompt] {mode_hint} ({api_model})…')
+                        run_dir = _safe_project_dir(project)
+                        plan_p = run_dir / 'raw/config/plan.json'
+                        if plan_p.is_file():
+                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                            ref_img = run_dir / 'raw/config/qwen_reference.png'
+                            prev_img = Path(compose_prompt_opts['prev_image']) if compose_prompt_opts.get('prev_image') else None
+                            cw, ch = plan_d.get('generation_canvas') or [1376, 2368]
+                            ds_p = compose_qwen_prompt_with_ds(
+                                ref_image=ref_img if ref_img.is_file() else (Path(compose_prompt_opts['input_path']) if compose_prompt_opts.get('input_path') else None),
+                                canvas=(int(cw), int(ch)),
+                                user_notes=user_notes,
+                                revision_notes=rev_notes,
+                                prev_image=prev_img if (prev_img and prev_img.is_file()) else None,
+                                project=run_dir,
+                            )
+                            if ds_p.get('ok') and ds_p.get('prompt'):
+                                plan_d['jobs'][0]['prompt'] = ds_p['prompt']
+                                plan_d['prompt_source'] = f"api-vision:{ds_p.get('model')}"
+                                plan_p.write_text(json.dumps(plan_d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                                (run_dir / 'raw/config/base_open_prompt.txt').write_text(ds_p['prompt'], encoding='utf-8')
+                                rec['logs'].append(f'[Prompt] 已自动生成角色正面化提示词 ({len(ds_p["prompt"])} 字)。')
+                            else:
+                                rec['logs'].append(f'[Prompt] 自动看图写词跳过，使用内置模板 ({ds_p.get("error")})')
+                        set_step('prompt', 'done')
+                    else:
+                        rec['logs'].append('[Prompt] 未配置 API Key，使用内置默认正面化提示词模板。')
+                        set_step('prompt', 'done')
+                elif kind == 'generate':
+                    set_step('prompt', 'done')
+
+                if kind == 'generate':
+                    rec['phase'] = 'generate'
+                    gpu_hint = '启动 HF 专享 GPU Space 并生成高分辨率正面立绘（首次冷启动约 2–4 分钟，完成后自动暂停计费）' if use_hf else '正在本机生成高分辨率正面立绘'
+                    set_step('generate', 'running', f'第 2 步：{gpu_hint}，请耐心等待…')
                 if kind == 'generate' and use_hf:
                     env['LIVE2D_HF_KEEP_WARM'] = '1'
                 for cmd in commands:
@@ -1013,29 +1202,37 @@ class JobRunner:
                         [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *cmd], env, rec
                     )
                     if rc != 0:
+                        if kind == 'generate':
+                            set_step('generate', 'failed', '生图步骤执行失败，请查看下方日志。')
                         rec['status'] = 'failed'
                         rec['error'] = rec['logs'][-1] if rec['logs'] else f'exit code {rc}'
                         return
                 if kind == 'generate':
+                    set_step('generate', 'done')
+                    set_step('qwen_qa', 'running', '第 3 步：正在进行 4 格视觉质检（核查头颈水平、左右手各 5 指、双脚双鞋对齐）…')
                     try:
                         self._run_qwen_visual_qa_gate(project, rec, env, allow_auto_revise=auto_chain_pipeline)
                     finally:
-                        if use_hf:
+                        if use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
+                            rec['step_detail'] = '立绘质检完成，正在暂停 HF 专享生图 Space 停止计费…'
                             from hf_l40s_manager import QWEN_SPACE_ID, pause_space_now
                             pause_space_now(QWEN_SPACE_ID, log_fn=lambda m: rec['logs'].append(m))
+                    set_step('qwen_qa', 'done')
                 if auto_chain_pipeline:
                     st = get_project_status(project)
                     if not st.get('waiting_user_approval'):
-                        rec['logs'].append('[AutoAgent] 正面立绘已通过视觉质检，自动移交内置 DeepSeek Agent 接管拆层、Ultra-4K 升级与完整绑定…')
+                        rec['logs'].append('[AutoAgent] 正面立绘已就绪，自动移交后台 Agent 接管拆层、Ultra-4K 升级与完整绑定…')
                         self._run_deepseek_autonomous_pipeline(project, rec, env)
                         return
+                rec['step_detail'] = '立绘已生成并完成质检，请在上方确认画面后点击放行或继续修图。'
                 rec['status'] = 'completed'
             except Exception as exc:
                 rec['status'] = 'failed'
                 rec['error'] = str(exc)
+                rec['step_detail'] = f'任务异常中断：{exc}'
                 rec['logs'].append(f'ERROR: {exc}')
             finally:
-                if kind == 'generate' and use_hf:
+                if kind == 'generate' and use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
                     try:
                         from hf_l40s_manager import QWEN_SPACE_ID, pause_space_now
                         pause_space_now(QWEN_SPACE_ID, log_fn=lambda m: rec['logs'].append(m))
@@ -1087,6 +1284,7 @@ class JobRunner:
                 gen_image=gen_img,
                 current_prompt=base_job.get('prompt', ''),
                 canvas=(int(cw), int(ch)),
+                project=run,
             )
             if not qa.get('ok'):
                 rec['logs'].append(f'[DeepSeek Vision QA] 视觉复核调用异常（跳过自动返工）: {qa.get("error")}')
@@ -1137,7 +1335,7 @@ class JobRunner:
                         cand_list.append((int(adir.name[1:]), adir / 'qwen.png'))
                 if len(cand_list) > 1:
                     rec['logs'].append(f'[DeepSeek Vision QA] 已达自动返工轮次，将 {[f"a{a:02d}" for a, _ in cand_list]} 并排交给 {model} 择优评选…')
-                    pick = select_best_qwen_attempt_with_ds(ref_img if ref_img.is_file() else None, cand_list)
+                    pick = select_best_qwen_attempt_with_ds(ref_img if ref_img.is_file() else None, cand_list, project=run)
                     best_att = int(pick.get('best_attempt') or attempt)
                     rec['logs'].append(f'[DeepSeek Vision QA] 最终择优结果: a{best_att:02d} ({pick.get("reason") or "综合最优"})')
                     if best_att != attempt:
@@ -1157,8 +1355,9 @@ class JobRunner:
                     rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
                 break
 
-            # Automatically revise prompt & regenerate next attempt via HF ZeroGPU / active backend!
+            # Automatically revise prompt & regenerate next attempt via active backend
             issue_notes = '；'.join(qa['issues']) or '修正手部可见性、正常头身比与服饰还原'
+            rec['step_detail'] = f'第 3 步：质检发现瑕疵（{issue_notes[:42]}…），自动修订提示词并重画 a{attempt + 1:02d}（约 1–2 分钟）…'
             rec['logs'].append(f'[DeepSeek Vision QA] a{attempt:02d} 未达标（{issue_notes}），自动调用 revise-image 并重画 a{attempt + 1:02d}…')
             rc_rev = self._run_subprocess_streaming(
                 [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'revise-image', '--run', str(run), '--notes', issue_notes],
@@ -1190,18 +1389,21 @@ class JobRunner:
 
         run = _safe_project_dir(project)
         rec['kind'] = 'autopipe'
-        rec['steps'] = [
-            {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'pending'},
-            {'id': 'qa', 'label': 'DeepSeek 质检与修复决策', 'status': 'pending'},
-            {'id': 'psd', 'label': '封装 PSD 与材料表', 'status': 'pending'},
-            {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'pending'},
-            {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'pending'},
-        ]
+        if not any(s.get('id') == 'split' for s in (rec.get('steps') or [])):
+            rec['steps'] = [
+                {'id': 'split', 'label': 'SeeThrough 拆层', 'status': 'pending'},
+                {'id': 'qa', 'label': 'Ultra-4K 升清修补', 'status': 'pending'},
+                {'id': 'psd', 'label': '封装 4K PSD', 'status': 'pending'},
+                {'id': 'rig', 'label': 'Cubism 原生绑定', 'status': 'pending'},
+                {'id': 'verify', 'label': 'SDK 验收与预览', 'status': 'pending'},
+            ]
 
-        def set_step(sid: str, status: str):
+        def set_step(sid: str, status: str, detail: str | None = None):
             for s in rec['steps']:
                 if s['id'] == sid:
                     s['status'] = status
+            if detail:
+                rec['step_detail'] = detail
 
         def log(msg: str):
             rec['logs'].append(msg)
@@ -1236,7 +1438,7 @@ class JobRunner:
         try:
             for turn in range(1, 20):
                 log(f'[DeepSeek Agent] Turn {turn}: 请求 {model} 决策…')
-                resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model)
+                resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model, project=run, stage=f'agent_turn_{turn}')
                 choice = (resp.get('choices') or [{}])[0]
                 msg = choice.get('message') or {}
                 content = (msg.get('content') or '').strip()
@@ -1267,7 +1469,7 @@ class JobRunner:
                     try:
                         if fn_name == 'run_seethrough_split':
                             rec['phase'] = 'split'
-                            set_step('split', 'running')
+                            set_step('split', 'running', '正在启动 HF 专享 GPU 执行 SeeThrough 原生全身拆层（约 2–4 分钟，请耐心等待）…')
                             plan_p = run / 'raw/config/plan.json'
                             plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
                             if not plan_d.get('require_user_approval', False):
@@ -1310,7 +1512,7 @@ class JobRunner:
                         elif fn_name == 'inspect_split_layers':
                             rec['phase'] = 'qa'
                             set_step('split', 'done')
-                            set_step('qa', 'running')
+                            set_step('qa', 'running', '正在检查拆层完整性、头皮越界与帽子/头饰裁切情况…')
                             tool_res = arp.inspect_split_layers(run, attempt)
                             if tool_res.get('qa_sheet') and Path(tool_res['qa_sheet']).is_file():
                                 pending_visuals.append(('拆层视觉对照图（请亲眼检查 qwen、face、前后发、headwear 与裙子）', Path(tool_res['qa_sheet'])))
@@ -1337,7 +1539,7 @@ class JobRunner:
 
                         elif fn_name == 'upgrade_split_to_ultra4k':
                             rec['phase'] = 'qa'
-                            set_step('qa', 'running')
+                            set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停，总计约 3–5 分钟）…')
                             if not use_hf:
                                 _free_local_comfy_vram(log)
                             tool_res = arp.upgrade_split_ultra4k(
@@ -1349,7 +1551,7 @@ class JobRunner:
                                 canvas_size=3840,
                                 backend='hf' if use_hf else 'local',
                                 device=os.environ.get('LIVE2D_HIRES_DEVICE', 'cpu'),
-                                pause_hf_after_refine=True,
+                                pause_hf_after_refine=(hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g')),
                                 log_fn=log,
                             )
 
@@ -1362,7 +1564,7 @@ class JobRunner:
                                 except Exception:
                                     pass
                             set_step('qa', 'done')
-                            set_step('psd', 'running')
+                            set_step('psd', 'running', '正在封装 4K 分层 PSD（自动补齐完整椭圆眼球、按深度拆分围巾与鞋袜前后缘）…')
                             tool_res = arp.build_psd_and_materials(
                                 run,
                                 attempt,
@@ -1381,7 +1583,7 @@ class JobRunner:
 
                         elif fn_name == 'run_cubism_native_rigging':
                             rec['phase'] = 'rig'
-                            set_step('rig', 'running')
+                            set_step('rig', 'running', '正在本机 Cubism 5.3 执行全流程原生绑定（面部九点转向、眨眼、嘴部、2-Bone 腿部 IK 与 3 节点物理，约 3–5 分钟）…')
                             mat_p = Path(fn_args['materials_path'])
                             tool_res = arp.run_cubism_native_rigging(
                                 run,
@@ -1397,7 +1599,7 @@ class JobRunner:
 
                         elif fn_name == 'verify_runtime_sdk':
                             rec['phase'] = 'verify'
-                            set_step('verify', 'running')
+                            set_step('verify', 'running', '正在官方 Cubism WebGL2 SDK 中实播校验 8 组核心姿态并视觉复核…')
                             m3 = Path(fn_args['model3_path'])
                             tool_res = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
                             if tool_res.get('verify_sheet') and Path(tool_res['verify_sheet']).is_file():
@@ -1410,7 +1612,7 @@ class JobRunner:
                             else:
                                 if self.on_model_ready:
                                     self.on_model_ready(m3)
-                                set_step('verify', 'done')
+                                set_step('verify', 'done', '✅ 全流程完成！Ultra-4K Live2D 模型已自动载入预览页，可前往体验。')
                                 finished_preview = True
                                 rec['model3'] = str(m3)
                                 rec['summary'] = fn_args.get('summary', '')
@@ -1451,7 +1653,7 @@ class JobRunner:
                     rec['status'] = 'completed'
                     break
         finally:
-            if use_hf:
+            if use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
                 try:
                     from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, pause_space_now
                     pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log)
@@ -1511,4 +1713,9 @@ class JobRunner:
                 return None
             out = dict(j)
             out['logs'] = list(j['logs'][-200:])
-            return out
+        try:
+            if out.get('project'):
+                out['token_usage'] = read_project_token_usage(out['project'])
+        except Exception:
+            pass
+        return out

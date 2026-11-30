@@ -240,6 +240,10 @@ def start_server(
             if url == '/api/studio/env':
                 self._send_json(200, get_env_status())
                 return
+            if url == '/api/studio/hf_quota':
+                from hf_l40s_manager import get_zerogpu_quota
+                self._send_json(200, get_zerogpu_quota())
+                return
             if url == '/api/studio/env':
                 try:
                     st = save_env_values(payload)
@@ -401,7 +405,24 @@ def start_server(
 
             if url == '/api/studio/create_generate':
                 try:
-                    project = (payload.get('project') or '').strip() or f'char_{time.strftime("%m%d_%H%M%S")}'
+                    import re as _re
+                    raw_proj = (payload.get('project') or '').strip()
+                    if raw_proj:
+                        safe_base = _re.sub(r'[^A-Za-z0-9_-]+', '_', raw_proj).strip('_-')[:48] or f'char_{time.strftime("%m%d_%H%M%S")}'
+                    else:
+                        safe_base = f'char_{time.strftime("%m%d_%H%M%S")}'
+                    project = safe_base
+                    renamed_from = None
+                    if (WORKSPACE / project).exists():
+                        renamed_from = project
+                        for idx in range(2, 100):
+                            cand = f'{safe_base}_{idx:02d}'
+                            if not (WORKSPACE / cand).exists():
+                                project = cand
+                                break
+                        else:
+                            project = f'{safe_base}_{time.strftime("%H%M%S")}'
+
                     gen_mode = payload.get('gen_mode') or 'default'
                     provider = payload.get('provider') or ('direct' if gen_mode == 'direct' else 'qwen-default')
                     args = ['new', '--project', project, '--gen-mode', gen_mode, '--provider', provider,
@@ -418,35 +439,22 @@ def start_server(
                         args += ['--require-user-approval']
                     elif payload.get('require_user_approval') is False:
                         args += ['--no-user-approval']
-                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
+                    compute_backend = (payload.get('compute_backend') or '').strip()
+                    if not compute_backend:
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                    extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     r1 = runner.run_sync(args, extra_env=extra_env)
                     if not r1['ok']:
                         self._send_json(400, {'ok': False, 'stage': 'new', 'error': r1['stderr'] or r1['stdout']})
                         return
 
-                    # Have multimodal deepseek-flash inspect the uploaded reference image and compose
-                    # a clean, character-accurate Qwen prompt (no boilerplate hat/wing/tail priming!).
-                    ds_prompt_info = None
+                    # Run multimodal API-key prompt composition asynchronously inside step 1 so UI updates live!
+                    compose_opts = None
                     if gen_mode != 'direct' and payload.get('ds_compose_prompt', True):
-                        run_dir = WORKSPACE / project
-                        plan_p = run_dir / 'raw/config/plan.json'
-                        if plan_p.is_file():
-                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
-                            ref_img = run_dir / 'raw/config/qwen_reference.png'
-                            cw, ch = plan_d.get('generation_canvas') or [1376, 2368]
-                            try:
-                                ds_prompt_info = compose_qwen_prompt_with_ds(
-                                    ref_image=ref_img if ref_img.is_file() else (Path(payload['input_path']) if payload.get('input_path') else None),
-                                    canvas=(int(cw), int(ch)),
-                                    user_notes=(payload.get('design_prompt') or '').strip(),
-                                )
-                                if ds_prompt_info.get('ok') and ds_prompt_info.get('prompt'):
-                                    plan_d['jobs'][0]['prompt'] = ds_prompt_info['prompt']
-                                    plan_d['prompt_source'] = f"deepseek-vision:{ds_prompt_info.get('model')}"
-                                    plan_p.write_text(json.dumps(plan_d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                                    (run_dir / 'raw/config/base_open_prompt.txt').write_text(ds_prompt_info['prompt'], encoding='utf-8')
-                            except Exception as exc:
-                                ds_prompt_info = {'ok': False, 'error': str(exc)}
+                        compose_opts = {
+                            'input_path': payload.get('input_path') or '',
+                            'user_notes': (payload.get('design_prompt') or '').strip(),
+                        }
 
                     job = runner.start_async(
                         'generate',
@@ -454,13 +462,14 @@ def start_server(
                         [['generate', '--run', str(WORKSPACE / project), '--stage', 'base']],
                         extra_env=extra_env,
                         auto_chain_pipeline=(gen_mode == 'default' and payload.get('require_user_approval') is not True),
+                        compose_prompt_opts=compose_opts,
                     )
                     self._send_json(200, {
                         'ok': True,
                         'project': project,
+                        'renamed_from': renamed_from,
                         'job_id': job['job_id'],
                         'plan_stdout': r1['stdout'],
-                        'ds_prompt': ds_prompt_info,
                     })
                 except Exception as exc:
                     self._send_json(400, {'ok': False, 'error': str(exc)})
@@ -477,7 +486,10 @@ def start_server(
                         return
                     out = {'ok': True, 'project': project, 'status': get_project_status(project)}
                     if payload.get('auto_pipeline', True):
-                        extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
+                        compute_backend = (payload.get('compute_backend') or '').strip()
+                        if not compute_backend:
+                            compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                        extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                         job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                         out['job_id'] = job['job_id']
                     self._send_json(200, out)
@@ -524,6 +536,7 @@ def start_server(
                                         canvas=(int(cw), int(ch)),
                                         revision_notes=notes,
                                         prev_image=prev_img if prev_img.is_file() else None,
+                                        project=run_p,
                                     )
                                     if ds_prompt_info.get('ok') and ds_prompt_info.get('prompt'):
                                         plan_d['jobs'][0]['prompt'] = ds_prompt_info['prompt']
@@ -532,7 +545,10 @@ def start_server(
                                         (run_p / 'raw/config/base_open_prompt.txt').write_text(ds_prompt_info['prompt'], encoding='utf-8')
                                 except Exception as exc:
                                     ds_prompt_info = {'ok': False, 'error': str(exc)}
-                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
+                    compute_backend = (payload.get('compute_backend') or '').strip()
+                    if not compute_backend:
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                    extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     job = runner.start_async('generate', project, [['generate', '--run', run_dir, '--stage', 'base']], extra_env=extra_env)
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id'], 'revise_stdout': r1['stdout'], 'ds_prompt': ds_prompt_info})
                 except Exception as exc:
@@ -542,7 +558,10 @@ def start_server(
             if url == '/api/studio/split':
                 try:
                     project = payload['project']
-                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
+                    compute_backend = (payload.get('compute_backend') or '').strip()
+                    if not compute_backend:
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                    extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id']})
                 except Exception as exc:

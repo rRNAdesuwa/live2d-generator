@@ -563,11 +563,11 @@ def revise_image(runpath, variant='base_open', notes='', *, prefix='', append=''
     }, ensure_ascii=False))
     return draft
 def _use_hf_zerogpu(stage):
-    """Default to HF dedicated 1x L40S (`hf_l40s`, strictly no ZeroGPU) unless explicitly set to `local`."""
+    """Route to HF GPU Space (l40sx1 / a10g-large / a100-large / zero-a10g) unless explicitly set to `local`."""
     backend = os.getenv('LIVE2D_HF_BACKEND', '').strip().lower()
     if backend in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
         return False
-    if backend in ('', 'hf_l40s', 'l40s', 'l40sx1', 'hf', 'gradio', 'hf-space', 'zerogpu'):
+    if backend in ('', 'hf_l40s', 'l40s', 'l40sx1', 'hf_a10g', 'a10g', 'a10g-large', 'hf_a100', 'a100', 'a100-large', 'hf_zerogpu', 'zerogpu', 'zero-a10g', 'hf', 'gradio', 'hf-space'):
         return True
     env_key = 'LIVE2D_HF_QWEN_SPACE' if stage == 'qwen' else 'LIVE2D_HF_SEETHROUGH_SPACE'
     if os.getenv(env_key, '').strip():
