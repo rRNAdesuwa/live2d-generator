@@ -933,24 +933,6 @@ def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tu
     return {'ok': False, 'best_attempt': candidates[-1][0]}
 
 
-def _free_local_comfy_vram(log_fn=None):
-    """Ask local ComfyUI (127.0.0.1:47844) to unload Qwen models & free GPU VRAM before local SeeThrough runs."""
-    try:
-        req = urllib.request.Request(
-            'http://127.0.0.1:47844/free',
-            data=json.dumps({'unload_models': True, 'free_memory': True}).encode('utf-8'),
-            headers={'Content-Type': 'application/json'},
-            method='POST',
-        )
-        with urllib.request.urlopen(req, timeout=8) as r:
-            r.read()
-        time.sleep(1.5)
-        if log_fn:
-            log_fn('[VRAM] 已通知本机 ComfyUI 卸载 Qwen 权重并释放显存，避免与 SeeThrough 争抢显存。')
-    except Exception:
-        pass
-
-
 _TOKEN_LOCK = threading.Lock()
 
 
@@ -1765,8 +1747,6 @@ class JobRunner:
                                             'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                                         }
                                         rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                            if not use_hf:
-                                _free_local_comfy_vram(log)
                             split_env = dict(env)
                             if use_hf:
                                 # Keep L40S warm across split -> upgrade_split_to_ultra4k (/refine_head), then pause immediately!
@@ -1799,8 +1779,6 @@ class JobRunner:
                         elif fn_name == 'run_refine_head_hat':
                             rec['phase'] = 'qa'
                             set_step('qa', 'running')
-                            if not use_hf:
-                                _free_local_comfy_vram(log)
                             tool_res = arp.run_refine_head_hat(
                                 run,
                                 attempt,
@@ -1814,8 +1792,6 @@ class JobRunner:
                         elif fn_name == 'upgrade_split_to_ultra4k':
                             rec['phase'] = 'qa'
                             set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停，总计约 3–5 分钟）…')
-                            if not use_hf:
-                                _free_local_comfy_vram(log)
                             tool_res = arp.upgrade_split_ultra4k(
                                 run,
                                 attempt,
