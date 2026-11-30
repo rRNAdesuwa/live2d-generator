@@ -1855,6 +1855,27 @@ class JobRunner:
             if not finished_preview:
                 rec['error'] = 'DeepSeek Agent 达到最大轮次仍未完成最终预览载入'
 
+    def _persist_job_state(self, project: str, rec: dict) -> None:
+        try:
+            p = _safe_project_dir(project) / 'processed/config/job_state.json'
+            p.parent.mkdir(parents=True, exist_ok=True)
+            snap = {
+                'job_id': rec.get('job_id'),
+                'project': project,
+                'kind': rec.get('kind'),
+                'status': rec.get('status'),
+                'phase': rec.get('phase'),
+                'step_detail': rec.get('step_detail'),
+                'steps': rec.get('steps') or [],
+                'started_ts': rec.get('started_ts'),
+                'updated_ts': time.time(),
+                'logs': (rec.get('logs') or [])[-120:],
+                'error': rec.get('error'),
+            }
+            p.write_text(json.dumps(snap, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        except Exception:
+            pass
+
     def start_autonomous_pipeline(self, project: str, extra_env: dict | None = None) -> dict:
         """Triggered automatically right after user approves the generated image (or manually from Studio)."""
         job_id = f'autopipe_{int(time.time())}_{len(self.jobs) + 1}'
@@ -1864,20 +1885,23 @@ class JobRunner:
             'project': project,
             'status': 'running',
             'phase': 'split',
+            'step_detail': '正在启动后台自动拆层、Ultra-4K 升清与 Cubism 绑定闭环…',
             'steps': [
                 {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'pending'},
-                {'id': 'qa', 'label': 'DeepSeek 质检与修复决策', 'status': 'pending'},
-                {'id': 'psd', 'label': '封装 PSD 与材料表', 'status': 'pending'},
+                {'id': 'qa', 'label': 'Ultra-4K 升清与质检修补', 'status': 'pending'},
+                {'id': 'psd', 'label': '封装 4K PSD 与材料表', 'status': 'pending'},
                 {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'pending'},
                 {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'pending'},
             ],
             'logs': [],
+            'started_ts': time.time(),
             'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
             'finished_utc': None,
             'error': None,
         }
         with self._lock:
             self.jobs[job_id] = rec
+        self._persist_job_state(project, rec)
 
         def worker():
             env = os.environ.copy()
@@ -1891,7 +1915,7 @@ class JobRunner:
                 rec['logs'].append(f'ERROR: {exc}')
             finally:
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-                _persist()
+                self._persist_job_state(project, rec)
 
         threading.Thread(target=worker, daemon=True).start()
         return rec
