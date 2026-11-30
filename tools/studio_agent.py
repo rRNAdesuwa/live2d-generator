@@ -1137,12 +1137,33 @@ class JobRunner:
         with self._lock:
             self.jobs[job_id] = rec
 
+        def _persist():
+            try:
+                p = _safe_project_dir(project) / 'processed/config/job_state.json'
+                p.parent.mkdir(parents=True, exist_ok=True)
+                snap = {
+                    'job_id': rec.get('job_id'),
+                    'project': project,
+                    'status': rec.get('status'),
+                    'phase': rec.get('phase'),
+                    'step_detail': rec.get('step_detail'),
+                    'steps': rec.get('steps') or [],
+                    'started_ts': rec.get('started_ts'),
+                    'updated_ts': time.time(),
+                    'logs': (rec.get('logs') or [])[-120:],
+                    'error': rec.get('error'),
+                }
+                p.write_text(json.dumps(snap, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            except Exception:
+                pass
+
         def set_step(sid: str, status: str, detail: str | None = None):
             for s in rec['steps']:
                 if s['id'] == sid:
                     s['status'] = status
             if detail:
                 rec['step_detail'] = detail
+            _persist()
 
         def worker():
             env = os.environ.copy()
@@ -1239,6 +1260,7 @@ class JobRunner:
                     except Exception:
                         pass
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                _persist()
 
         threading.Thread(target=worker, daemon=True).start()
         return rec
@@ -1398,12 +1420,33 @@ class JobRunner:
                 {'id': 'verify', 'label': 'SDK 验收与预览', 'status': 'pending'},
             ]
 
+        def _persist():
+            try:
+                p = _safe_project_dir(project) / 'processed/config/job_state.json'
+                p.parent.mkdir(parents=True, exist_ok=True)
+                snap = {
+                    'job_id': rec.get('job_id'),
+                    'project': project,
+                    'status': rec.get('status'),
+                    'phase': rec.get('phase'),
+                    'step_detail': rec.get('step_detail'),
+                    'steps': rec.get('steps') or [],
+                    'started_ts': rec.get('started_ts'),
+                    'updated_ts': time.time(),
+                    'logs': (rec.get('logs') or [])[-120:],
+                    'error': rec.get('error'),
+                }
+                p.write_text(json.dumps(snap, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            except Exception:
+                pass
+
         def set_step(sid: str, status: str, detail: str | None = None):
             for s in rec['steps']:
                 if s['id'] == sid:
                     s['status'] = status
             if detail:
                 rec['step_detail'] = detail
+            _persist()
 
         def log(msg: str):
             rec['logs'].append(msg)
@@ -1702,6 +1745,7 @@ class JobRunner:
                 rec['logs'].append(f'ERROR: {exc}')
             finally:
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                _persist()
 
         threading.Thread(target=worker, daemon=True).start()
         return rec

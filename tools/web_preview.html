@@ -755,6 +755,121 @@ async function loadProjectStatus(project) {
     gate.style.display = 'none';
     $('#btnRunSplit').disabled = true;
   }
+
+  // Sync 8-step progress bar from persisted job_state.json or actual project files when no active in-tab pollJob owns it
+  if (!studioState.activeJobId) {
+    await syncProjectPipeState(project, st);
+  }
+}
+
+function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
+  $('#autoPipeBar').style.display = 'block';
+  if (elapsedSec !== null && elapsedSec !== undefined) {
+    const s = Math.max(0, Math.floor(elapsedSec));
+    const m = Math.floor(s / 60), r = s % 60;
+    $('#pipeElapsedBadge').textContent = '已耗时 ' + `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+  if (stepDetail) {
+    $('#pipeDetailBanner').textContent = (status === 'running' ? '⏳ ' : (status === 'completed' ? '' : (status === 'failed' ? '❌ ' : ''))) + stepDetail;
+  }
+  const doneCnt = steps.filter(x => x.status === 'done').length;
+  const curIdx = steps.findIndex(x => x.status === 'running');
+  $('#pipePhaseBadge').className = 'badge ' + (status === 'completed' ? 'ok' : (status === 'failed' ? 'warn' : (status === 'running' ? 'accent' : 'ok')));
+  $('#pipePhaseBadge').textContent = status === 'running'
+    ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${steps.length})`
+    : (status === 'completed' ? `全部完成 (${steps.length}/${steps.length})` : (status === 'failed' ? '执行失败' : `进度 (${doneCnt}/${steps.length})`));
+  $('#pipeStepsRow').innerHTML = steps.map(s => {
+    const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'accent' : (s.status === 'failed' ? 'warn' : ''));
+    const icon = s.status === 'done' ? '✅' : (s.status === 'running' ? '⏳' : (s.status === 'failed' ? '❌' : '○'));
+    return `<div class="badge ${cls}" style="justify-content:center;padding:6px 6px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${icon} ${s.label}</div>`;
+  }).join('');
+}
+
+async function syncProjectPipeState(project, st) {
+  if (studioState._diskSyncTimer) {
+    clearTimeout(studioState._diskSyncTimer);
+    studioState._diskSyncTimer = null;
+  }
+  try {
+    const r = await fetch(`/ws/${encodeURIComponent(project)}/processed/config/job_state.json?t=${Date.now()}`);
+    if (r.ok) {
+      const js = await r.json();
+      if (js && Array.isArray(js.steps) && js.steps.length) {
+        const elapsed = js.started_ts ? ((js.updated_ts || Date.now() / 1000) - js.started_ts) : null;
+        renderPipeSteps(js.steps, js.status || 'running', js.step_detail || '', elapsed);
+        if (js.logs && js.logs.length) {
+          $('#studioLog').textContent = js.logs.join('\n');
+          $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
+        }
+        $('#jobStatusBadge').className = 'badge ' + (js.status === 'completed' ? 'ok' : (js.status === 'failed' ? 'warn' : 'accent'));
+        $('#jobStatusBadge').textContent = js.status === 'completed' ? '已完成' : (js.status === 'failed' ? '失败' : '运行中');
+        if (js.status === 'running' && studioState.activeProject === project && !studioState.activeJobId) {
+          studioState._diskSyncTimer = setTimeout(() => loadProjectStatus(project).catch(() => {}), 3500);
+        }
+        return;
+      }
+    }
+  } catch (e) {}
+
+  // Fallback: infer real 8-step status directly from project artifacts on disk (works even for CLI / resumed jobs!)
+  const hasGen = Boolean(st.attempts && st.attempts.length);
+  const hasSplit = Boolean(st.split_completed);
+  const attDir = `a${String(st.current_attempt || 1).padStart(2, '0')}`;
+  const probe = async rel => {
+    try {
+      const r = await fetch(`/ws/${encodeURIComponent(project)}/${rel}?t=${Date.now()}`);
+      return r.ok ? r : null;
+    } catch (e) { return null; }
+  };
+  const [reqR, revR, manR] = await Promise.all([
+    !hasGen ? probe(`raw/generated/base_open/${attDir}/qwen.png.request.json`) : Promise.resolve(null),
+    hasGen ? probe('processed/config/review.json') : Promise.resolve(null),
+    hasSplit ? probe('processed/export_manifest.json') : Promise.resolve(null),
+  ]);
+  const isGenRunning = !hasGen && Boolean(reqR);
+  let hasQa = false;
+  if (revR) {
+    try {
+      const rv = await revR.json();
+      hasQa = Boolean(rv?.base_open?.ds_qa_history?.length || rv?.base_open?.status === 'accept');
+    } catch (e) {}
+  }
+  const hasPsd = Boolean(manR);
+  let hasModel = false;
+  try {
+    const ml = await fetch('/api/studio/models').then(r => r.json());
+    hasModel = (ml.models || []).some(m => (m.path || '').includes(`\\${project}\\`) || (m.path || '').includes(`/${project}/`));
+  } catch (e) {}
+
+  if (!hasGen && !isGenRunning && !hasSplit) return;
+  const steps = [
+    { key: 'prompt', label: '1. 编写提示词', status: 'done' },
+    { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : (isGenRunning ? 'running' : 'pending') },
+    { key: 'qwen_qa', label: '3. 4格视觉质检', status: hasQa ? 'done' : (hasGen && !hasSplit ? 'running' : 'pending') },
+    { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : (hasQa ? 'running' : 'pending') },
+    { key: 'qa', label: '5. 拆层质检修复', status: hasPsd ? 'done' : (hasSplit ? 'running' : 'pending') },
+    { key: 'psd', label: '6. Ultra-4K PSD', status: hasPsd ? 'done' : 'pending' },
+    { key: 'rig', label: '7. Cubism自动绑定', status: hasModel ? 'done' : (hasPsd ? 'running' : 'pending') },
+    { key: 'verify', label: '8. SDK实拍验收', status: hasModel ? 'done' : 'pending' },
+  ];
+  const anyRunning = steps.some(s => s.status === 'running');
+  const allDone = steps.every(s => s.status === 'done');
+  const status = allDone ? 'completed' : (anyRunning ? 'running' : 'idle');
+  let detail = '';
+  if (allDone) detail = '✅ 全流程已完成！模型已导出，可点击「前往 Live2D 预览」查看。';
+  else if (isGenRunning) detail = '正在 HF 专享 GPU (a10g-large) 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新进入下一步…';
+  else if (hasPsd) detail = '第 6 步 Ultra-4K PSD 已完成，正在后台执行 Cubism 自动绑定与实拍验收…';
+  else if (hasSplit) detail = '第 4 步 SeeThrough 拆层已完成，正在执行 Ultra-4K 升清修补与 PSD 封装…';
+  else if (hasQa) detail = '✅ 第 2 步正面立绘与第 3 步 4 格视觉质检已通过！正在执行第 4 步 SeeThrough 拆层…';
+  else if (hasGen) detail = '✅ 第 2 步正面立绘已完成！正在执行第 3 步 4 格视觉质检…';
+
+  renderPipeSteps(steps, status, detail, null);
+  $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : (anyRunning ? '后台同步中' : '已同步磁盘状态');
+  $('#jobStatusBadge').className = 'badge ' + (allDone ? 'ok' : (anyRunning ? 'accent' : 'ok'));
+  $('#jobStatusBadge').textContent = allDone ? '已完成' : (anyRunning ? '后台运行中' : '就绪');
+  if (anyRunning && studioState.activeProject === project && !studioState.activeJobId) {
+    studioState._diskSyncTimer = setTimeout(() => loadProjectStatus(project).catch(() => {}), 4000);
+  }
 }
 
 async function pollJob(jobId, project) {
@@ -805,6 +920,7 @@ async function pollJob(jobId, project) {
       $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
     }
     if (j.status !== 'running') {
+      studioState.activeJobId = null;
       $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : 'warn');
       $('#jobStatusBadge').textContent = j.status === 'completed' ? '已完成' : '失败';
       await refreshProjects(project);
