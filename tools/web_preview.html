@@ -1040,7 +1040,7 @@ $('#btnReviseGen').onclick = async () => {
       body: JSON.stringify({
         project: studioState.activeProject,
         notes,
-        prefix: rawPrefix || (notes + '，'),
+        prefix: rawPrefix,
         compute_backend: $('#selComputeBackend').value,
       }),
     }).then(r => r.json());

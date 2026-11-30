@@ -523,12 +523,42 @@ def start_server(
                     if not r1['ok']:
                         self._send_json(400, {'ok': False, 'error': r1['stderr'] or r1['stdout']})
                         return
-                    # Strictly use user's own revision guidance without automatic LLM analysis/rewriting.
+                    # When user enters revision guidance (without manual raw prefix/append), let the configured API model
+                    # cleanly synthesize a conflict-free prompt strictly following the user's guidance in Step 1.
+                    compose_opts = None
+                    if not payload.get('prefix') and not payload.get('append'):
+                        run_p = WORKSPACE / project
+                        plan_p = run_p / 'raw/config/plan.json'
+                        if plan_p.is_file():
+                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                            if plan_d.get('gen_mode') != 'direct':
+                                ref_img = run_p / 'raw/config/qwen_reference.png'
+                                cur_att = int(plan_d['jobs'][0].get('attempt', 2))
+                                # Find latest existing previous generated PNG as visual context for user's notes (e.g. "当前头发很好")
+                                prev_img = None
+                                vdir = run_p / 'raw/generated/base_open'
+                                if vdir.is_dir():
+                                    for adir in sorted(vdir.glob('a*'), reverse=True):
+                                        if adir.is_dir() and adir.name[1:].isdigit() and int(adir.name[1:]) < cur_att and (adir / 'qwen.png').is_file():
+                                            prev_img = adir / 'qwen.png'
+                                            break
+                                compose_opts = {
+                                    'input_path': str(ref_img) if ref_img.is_file() else '',
+                                    'revision_notes': notes,
+                                    'prev_image': str(prev_img) if prev_img else '',
+                                }
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
                         compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
-                    job = runner.start_async('generate', project, [['generate', '--run', run_dir, '--stage', 'base']], extra_env=extra_env)
+                    job = runner.start_async(
+                        'generate',
+                        project,
+                        [['generate', '--run', run_dir, '--stage', 'base']],
+                        extra_env=extra_env,
+                        auto_chain_pipeline=False,
+                        compose_prompt_opts=compose_opts,
+                    )
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id'], 'revise_stdout': r1['stdout']})
                 except Exception as exc:
                     self._send_json(400, {'ok': False, 'error': str(exc)})

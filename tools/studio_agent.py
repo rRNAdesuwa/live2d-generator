@@ -570,7 +570,11 @@ def compose_qwen_prompt_with_ds(
     if user_notes:
         text_parts.append(f"用户补充要求（优先保留）：{user_notes}")
     if revision_notes:
-        text_parts.append(f"这是一次修图返工，对上一版的修改意见是：{revision_notes}。请把针对这些缺陷的强制校正要求放在提示词最开头，同时对照参考图恢复任何被改偏的原始服装/袖长/发饰。")
+        text_parts.append(
+            f"这是一次由用户亲自指导的修图返工。用户给出的明确修改意见是：【{revision_notes}】。\n"
+            f"最高优先级要求：必须把用户的每一条修改意见放在提示词最开头清晰落实（例如用户要求改变裙长/围裙面积/身材比例/保留当前某部位优点时，100% 严格按用户意见写），"
+            f"彻底重写一份干净、内部完全无矛盾的新提示词（严禁保留旧版里与用户意见冲突的句子），其余用户未要求改动的部分继续强锚定原始参考图，严禁擅自脑补用户没提的新服装改动。"
+        )
     user_content.append({'type': 'text', 'text': '\n'.join(text_parts)})
     if ref_image and ref_image.is_file():
         user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(ref_image, max_side=1024)}})
