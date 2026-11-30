@@ -853,10 +853,10 @@ async function syncProjectPipeState(project, st) {
 
   if (!hasGen && !isGenRunning && !hasSplit) return;
   const steps = [
-    { key: 'prompt', label: '1. 编写提示词', status: 'done' },
+    { key: 'prompt', label: '1. 准备生图提示词', status: 'done' },
     { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : (isGenRunning ? 'running' : 'pending') },
-    { key: 'qwen_qa', label: '3. 4格视觉质检', status: (hasQa || hasSplit) ? 'done' : (qaRejected ? 'failed' : (hasGen && isGenRunning ? 'running' : 'pending')) },
-    { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : (hasQa && !hasSplit ? 'pending' : 'pending') },
+    { key: 'user_review', label: '3. 用户确认立绘', status: (hasQa || hasSplit) ? 'done' : 'pending' },
+    { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : 'pending' },
     { key: 'qa', label: '5. 拆层质检修复', status: hasPsd ? 'done' : 'pending' },
     { key: 'psd', label: '6. Ultra-4K PSD', status: hasPsd ? 'done' : 'pending' },
     { key: 'rig', label: '7. Cubism自动绑定', status: hasModel ? 'done' : 'pending' },
@@ -864,15 +864,14 @@ async function syncProjectPipeState(project, st) {
   ];
   const anyRunning = steps.some(s => s.status === 'running');
   const allDone = steps.every(s => s.status === 'done');
-  const status = allDone ? 'completed' : (anyRunning ? 'running' : (qaRejected ? 'failed' : 'idle'));
+  const status = allDone ? 'completed' : (anyRunning ? 'running' : 'idle');
   let detail = '';
   if (allDone) detail = '✅ 全流程已完成！模型已导出，可点击「前往 Live2D 预览」查看。';
-  else if (isGenRunning) detail = '正在 HF 专享 GPU 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新进入下一步…';
+  else if (isGenRunning) detail = '正在 GPU 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新等待你确认…';
   else if (hasPsd) detail = '✅ 第 6 步 Ultra-4K PSD 已就绪，可继续 Cubism 绑定。';
   else if (hasSplit) detail = '✅ 第 4 步 SeeThrough 拆层已完成，可点击上方按钮继续 Ultra-4K 升清与绑定。';
-  else if (qaRejected) detail = `⏸ 上一轮自动质检退回（${qaRejectNote.slice(0, 80)}）。你可以直接点上方「✅ 满意，放行并自动完成拆层与绑定」强制放行当前选中版本，或写修改意见重画。`;
-  else if (hasQa) detail = '✅ 正面立绘已放行通过！可点击上方按钮启动后台自动拆层与绑定。';
-  else if (hasGen) detail = '✅ 第 2 步正面立绘已生成！可点上方「✅ 满意，放行并自动完成拆层与绑定」继续。';
+  else if (hasQa) detail = '✅ 立绘已确认放行！可点击上方按钮启动后台自动拆层与绑定。';
+  else if (hasGen) detail = '✅ 正面立绘已生成（等待人工确认）：满意请点上方「✅ 满意，放行并自动完成拆层与绑定」，不满意请直接填写你的修改意见后点击「继续修图」。';
 
   renderPipeSteps(steps, status, detail, null);
   $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : (anyRunning ? '后台同步中' : '已同步磁盘状态');

@@ -448,20 +448,22 @@ def start_server(
                         self._send_json(400, {'ok': False, 'stage': 'new', 'error': r1['stderr'] or r1['stdout']})
                         return
 
-                    # Run multimodal API-key prompt composition asynchronously inside step 1 so UI updates live!
+                    # Only auto-compose prompt via API key when the user left design_prompt blank.
                     compose_opts = None
-                    if gen_mode != 'direct' and payload.get('ds_compose_prompt', True):
+                    user_prompt_txt = (payload.get('design_prompt') or '').strip()
+                    if gen_mode != 'direct' and not user_prompt_txt and payload.get('ds_compose_prompt', True):
                         compose_opts = {
                             'input_path': payload.get('input_path') or '',
-                            'user_notes': (payload.get('design_prompt') or '').strip(),
+                            'user_notes': '',
                         }
 
+                    # Pause after Qwen image generation so the user inspects & provides any revision guidance.
                     job = runner.start_async(
                         'generate',
                         project,
                         [['generate', '--run', str(WORKSPACE / project), '--stage', 'base']],
                         extra_env=extra_env,
-                        auto_chain_pipeline=(gen_mode == 'default' and payload.get('require_user_approval') is not True),
+                        auto_chain_pipeline=False,
                         compose_prompt_opts=compose_opts,
                     )
                     self._send_json(200, {
@@ -521,39 +523,13 @@ def start_server(
                     if not r1['ok']:
                         self._send_json(400, {'ok': False, 'error': r1['stderr'] or r1['stdout']})
                         return
-                    # Let multimodal deepseek-flash inspect reference + previous image + user notes to compose the revised prompt
-                    ds_prompt_info = None
-                    if payload.get('ds_compose_prompt', True) and not payload.get('prefix') and not payload.get('append'):
-                        run_p = WORKSPACE / project
-                        plan_p = run_p / 'raw/config/plan.json'
-                        if plan_p.is_file():
-                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
-                            if plan_d.get('gen_mode') != 'direct':
-                                ref_img = run_p / 'raw/config/qwen_reference.png'
-                                cur_att = int(plan_d['jobs'][0].get('attempt', 2))
-                                prev_img = run_p / 'raw/generated/base_open' / f'a{max(1, cur_att - 1):02d}/qwen.png'
-                                cw, ch = plan_d.get('generation_canvas') or [1376, 2368]
-                                try:
-                                    ds_prompt_info = compose_qwen_prompt_with_ds(
-                                        ref_image=ref_img if ref_img.is_file() else None,
-                                        canvas=(int(cw), int(ch)),
-                                        revision_notes=notes,
-                                        prev_image=prev_img if prev_img.is_file() else None,
-                                        project=run_p,
-                                    )
-                                    if ds_prompt_info.get('ok') and ds_prompt_info.get('prompt'):
-                                        plan_d['jobs'][0]['prompt'] = ds_prompt_info['prompt']
-                                        plan_d['prompt_source'] = f"deepseek-vision-revise:{ds_prompt_info.get('model')}"
-                                        plan_p.write_text(json.dumps(plan_d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                                        (run_p / 'raw/config/base_open_prompt.txt').write_text(ds_prompt_info['prompt'], encoding='utf-8')
-                                except Exception as exc:
-                                    ds_prompt_info = {'ok': False, 'error': str(exc)}
+                    # Strictly use user's own revision guidance without automatic LLM analysis/rewriting.
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
                         compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
                     job = runner.start_async('generate', project, [['generate', '--run', run_dir, '--stage', 'base']], extra_env=extra_env)
-                    self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id'], 'revise_stdout': r1['stdout'], 'ds_prompt': ds_prompt_info})
+                    self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id'], 'revise_stdout': r1['stdout']})
                 except Exception as exc:
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return

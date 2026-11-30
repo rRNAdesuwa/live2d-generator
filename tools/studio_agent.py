@@ -1111,9 +1111,9 @@ class JobRunner:
         init_steps: list[dict] = []
         if kind == 'generate':
             init_steps = [
-                {'id': 'prompt', 'label': '1. 看图编写提示词', 'status': 'pending'},
+                {'id': 'prompt', 'label': '1. 准备生图提示词', 'status': 'pending'},
                 {'id': 'generate', 'label': '2. 生成正面立绘', 'status': 'pending'},
-                {'id': 'qwen_qa', 'label': '3. 4格视觉质检', 'status': 'pending'},
+                {'id': 'user_review', 'label': '3. 用户确认立绘', 'status': 'pending'},
             ]
             if auto_chain_pipeline:
                 init_steps.extend([
@@ -1216,10 +1216,8 @@ class JobRunner:
 
                 if kind == 'generate':
                     rec['phase'] = 'generate'
-                    gpu_hint = '启动 HF 专享 GPU Space 并生成高分辨率正面立绘（首次冷启动约 2–4 分钟，完成后自动暂停计费）' if use_hf else '正在本机生成高分辨率正面立绘'
+                    gpu_hint = '启动 HF GPU Space 并生成高分辨率正面立绘（完成后立即暂停计费）' if use_hf else '正在本机生成高分辨率正面立绘'
                     set_step('generate', 'running', f'第 2 步：{gpu_hint}，请耐心等待…')
-                if kind == 'generate' and use_hf:
-                    env['LIVE2D_HF_KEEP_WARM'] = '1'
                 for cmd in commands:
                     rec['logs'].append('$ psd_workflow.py ' + ' '.join(cmd))
                     rc = self._run_subprocess_streaming(
@@ -1233,22 +1231,18 @@ class JobRunner:
                         return
                 if kind == 'generate':
                     set_step('generate', 'done')
-                    set_step('qwen_qa', 'running', '第 3 步：正在进行 4 格视觉质检（核查头颈水平、左右手各 5 指、双脚双鞋对齐）…')
-                    try:
-                        self._run_qwen_visual_qa_gate(project, rec, env, allow_auto_revise=auto_chain_pipeline)
-                    finally:
-                        if use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
-                            rec['step_detail'] = '立绘质检完成，正在暂停 HF 专享生图 Space 停止计费…'
-                            from hf_l40s_manager import QWEN_SPACE_ID, pause_space_now
-                            pause_space_now(QWEN_SPACE_ID, log_fn=lambda m: rec['logs'].append(m))
-                    set_step('qwen_qa', 'done')
+                    rec['phase'] = 'user_review'
+                    set_step('user_review', 'pending', '✅ 正面立绘已生成（已关闭自动分析与自动迭代）：请检查画面，满意请点「✅ 满意，放行并自动完成拆层与绑定」；如需调整请填写你的修改意见后点击「继续修图」。')
+                    rec['logs'].append('[Studio] 正面立绘已生成，等待用户人工确认放行或提出修改意见。')
+                    rec['status'] = 'completed'
+                    return
                 if auto_chain_pipeline:
                     st = get_project_status(project)
                     if not st.get('waiting_user_approval'):
                         rec['logs'].append('[AutoAgent] 正面立绘已就绪，自动移交后台 Agent 接管拆层、Ultra-4K 升级与完整绑定…')
                         self._run_deepseek_autonomous_pipeline(project, rec, env)
                         return
-                rec['step_detail'] = '立绘已生成并完成质检，请在上方确认画面后点击放行或继续修图。'
+                rec['step_detail'] = '✅ 立绘已生成，请在上方确认画面后点击放行或填写修改意见继续修图。'
                 rec['status'] = 'completed'
             except Exception as exc:
                 rec['status'] = 'failed'
