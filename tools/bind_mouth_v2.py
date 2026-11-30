@@ -102,8 +102,8 @@ def deform_vertices_canon(slot: str, pts_canon: np.ndarray, open_y: float, form:
     x = pts_canon[:, 0].astype(np.float64)
     y = pts_canon[:, 1].astype(np.float64)
 
-    # Width factor: smile (+1) widens +14%, pout/O (-1) narrows -22%
-    w_factor = 1.0 + 0.14 * form - 0.10 * max(0.0, -form) * open_y
+    # Width factor: smile (+1) widens +10%, pout/O (-1) narrows -20%
+    w_factor = 1.0 + 0.10 * form - 0.10 * max(0.0, -form) * open_y
     x_dst = CANON_CX + (x - CANON_CX) * w_factor
 
     # Normalized x in [-1, 1] along mouth width (same for src & dst since x scales by w_factor!)
@@ -343,7 +343,7 @@ def bind_mouth(
     mouth_png: Path,
     out_dir: Path,
     kind: str = "normal",
-    width_scale: float = 1.25,
+    width_scale: float = 1.0,
     render_verify: bool = True,
 ) -> dict:
     source_cmo3 = source_cmo3.resolve()
@@ -723,7 +723,7 @@ def main() -> int:
     ap.add_argument("--mouth", required=True, type=Path, help="Character's SeeThrough mouth.png")
     ap.add_argument("--output", required=True, type=Path, help="Output directory for MouthV2.cmo3 & sdk/")
     ap.add_argument("--kind", choices=("normal", "canine", "shark", "vampire"), default="normal")
-    ap.add_argument("--width-scale", type=float, default=1.25, help="Mouth width multiplier relative to raw closed mouth")
+    ap.add_argument("--width-scale", type=float, default=1.0, help="Mouth width multiplier relative to raw closed mouth")
     ap.add_argument("--no-verify", action="store_true")
     args = ap.parse_args()
     res = bind_mouth(args.source, args.face, args.mouth, args.output, args.kind, args.width_scale, not args.no_verify)

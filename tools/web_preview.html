@@ -575,11 +575,15 @@ const studioState = {
 function switchView(name) {
   $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  if (name === 'preview' && !studioState.previewInitialized) {
-    initPreview().catch(err => {
-      $('#statusText').textContent = '预览加载失败: ' + err.message;
-      window.__previewError = String(err);
-    });
+  if (name === 'preview') {
+    if (!studioState.previewInitialized) {
+      initPreview().catch(err => {
+        $('#statusText').textContent = '预览加载失败: ' + err.message;
+        window.__previewError = String(err);
+      });
+    } else if (typeof studioState.resizePreview === 'function') {
+      requestAnimationFrame(() => studioState.resizePreview());
+    }
   }
 }
 $$('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
@@ -1814,7 +1818,17 @@ async function initPreview() {
     ma[13] = (ch / 2 - oy) * s / unit + view.panY;
     renderer.setMvpMatrix(matrix);
   }
-  window.addEventListener('resize', resizeCanvas);
+  const syncStageSize = () => { resizeCanvas(); updateMatrix(); };
+  studioState.resizePreview = syncStageSize;
+  window.addEventListener('resize', syncStageSize);
+  if (typeof ResizeObserver !== 'undefined') {
+    const stageEl = $('#stageWrap');
+    if (stageEl) {
+      const ro = new ResizeObserver(() => syncStageSize());
+      ro.observe(stageEl);
+    }
+  }
+  requestAnimationFrame(syncStageSize);
 
   let dragging = false, lastX = 0, lastY = 0;
   canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });

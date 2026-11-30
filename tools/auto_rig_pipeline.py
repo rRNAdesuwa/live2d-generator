@@ -159,24 +159,95 @@ def _resolve_hat_file(hat_dir: Path | None, filename: str) -> Path | None:
     return None
 
 
-def _build_split_qa_sheet(split_root: Path, qwen_png: Path | None, hat_dir: Path | None) -> Path | None:
-    """Build a compact 3x2 labeled visual contact sheet so multimodal DeepSeek can visually inspect splits."""
+def _compute_reconstruction_mismatch(split_root: Path, qwen_dir: Path) -> tuple[dict, Path | None]:
+    """Compare SeeThrough src_img.png against reconstruction.png to catch dropped garments
+    (e.g. asymmetric overskirts, dark coats, or aprons that SeeThrough erased and inpainted over).
+    Returns (metrics_dict, diff_heatmap_path).
+    """
+    src_p = qwen_dir / "src_img.png"
+    rec_p = qwen_dir / "reconstruction.png"
+    if not src_p.is_file() or not rec_p.is_file():
+        return {"checked": False, "missing_garment_warning": False}, None
+    src = np.asarray(Image.open(src_p).convert("RGBA"), dtype=np.float32)
+    rec = np.asarray(Image.open(rec_p).convert("RGBA"), dtype=np.float32)
+    if src.shape != rec.shape:
+        return {"checked": False, "missing_garment_warning": False, "error": "shape_mismatch"}, None
+
+    fg = (src[..., 3] > 24) | (rec[..., 3] > 24)
+    ys, xs = np.where(fg)
+    if not len(xs):
+        return {"checked": False, "missing_garment_warning": False}, None
+
+    y0, y1 = int(ys.min()), int(ys.max())
+    x0, x1 = int(xs.min()), int(xs.max())
+    ch = max(1, y1 - y0)
+
+    bg_rgb = np.array([220.0, 220.0, 220.0], dtype=np.float32)
+    sa = src[..., 3:4] / 255.0
+    ra = rec[..., 3:4] / 255.0
+    src_comp = src[..., :3] * sa + bg_rgb * (1.0 - sa)
+    rec_comp = rec[..., :3] * ra + bg_rgb * (1.0 - ra)
+    max_diff = np.max(np.abs(src_comp - rec_comp), axis=-1)
+
+    fg_diff45 = float((max_diff[fg] > 45.0).mean())
+    fg_diff60 = float((max_diff[fg] > 60.0).mean())
+    band = np.zeros_like(fg)
+    band[y0 + int(ch * 0.32):y0 + int(ch * 0.68), x0:x1] = True
+    band_fg = fg & band
+    band_diff45 = float((max_diff[band_fg] > 45.0).mean()) if band_fg.any() else 0.0
+    band_diff60 = float((max_diff[band_fg] > 60.0).mean()) if band_fg.any() else 0.0
+    warning = bool(fg_diff45 >= 0.12 or band_diff45 >= 0.12 or band_diff60 >= 0.09)
+
+    # Render dimmed source with bright crimson overlay on mismatched foreground regions
+    base_rgb = np.where(fg[..., None], src_comp * 0.48, 28.0)
+    heat = np.clip((max_diff - 35.0) / 80.0, 0.0, 1.0) * fg.astype(np.float32)
+    overlay = np.zeros_like(base_rgb)
+    overlay[..., 0] = 255.0
+    overlay[..., 1] = 52.0
+    overlay[..., 2] = 36.0
+    vis = np.clip(base_rgb * (1.0 - 0.85 * heat[..., None]) + overlay * (0.85 * heat[..., None]), 0, 255).astype(np.uint8)
+    heatmap_path = split_root / "split_diff_heatmap.png"
+    Image.fromarray(vis, mode="RGB").save(heatmap_path)
+
+    return {
+        "checked": True,
+        "fg_diff_frac": round(fg_diff45, 4),
+        "fg_diff60_frac": round(fg_diff60, 4),
+        "torso_skirt_diff_frac": round(band_diff45, 4),
+        "torso_skirt_diff60_frac": round(band_diff60, 4),
+        "missing_garment_warning": warning,
+        "diff_heatmap": str(heatmap_path),
+    }, heatmap_path
+
+
+def _build_split_qa_sheet(
+    split_root: Path,
+    qwen_png: Path | None,
+    hat_dir: Path | None,
+    diff_heatmap: Path | None = None,
+) -> Path | None:
+    """Build a 4x2 labeled visual contact sheet comparing original portrait, SeeThrough
+    reconstruction, pixel diff heatmap, and key layers so missing garments (overskirts/coats)
+    or clipped headwear are immediately visible.
+    """
     qwen_dir = split_root / "qwen"
     hw_p = _resolve_hat_file(hat_dir, "headwear.png") or (qwen_dir / "headwear.png")
     panels = [
-        ("1. Generated qwen.png", qwen_png),
-        ("2. face.png", qwen_dir / "face.png"),
-        ("3. front hair.png", qwen_dir / "front hair.png"),
-        ("4. back hair.png", qwen_dir / "back hair.png"),
-        ("5. headwear (refined)" if (hat_dir and _resolve_hat_file(hat_dir, "headwear.png")) else "5. headwear.png", hw_p),
-        ("6. bottomwear.png", qwen_dir / "bottomwear.png"),
+        ("1. Original qwen.png", qwen_png),
+        ("2. SeeThrough reconstruction", qwen_dir / "reconstruction.png"),
+        ("3. Missing/Diff Heatmap", diff_heatmap),
+        ("4. face.png", qwen_dir / "face.png"),
+        ("5. front hair.png", qwen_dir / "front hair.png"),
+        ("6. back hair.png", qwen_dir / "back hair.png"),
+        ("7. headwear (refined)" if (hat_dir and _resolve_hat_file(hat_dir, "headwear.png")) else "7. headwear.png", hw_p),
+        ("8. bottomwear.png", qwen_dir / "bottomwear.png"),
     ]
-    cell = 340
+    cell = 320
     hdr = 26
-    sheet = Image.new("RGB", (cell * 3, (cell + hdr) * 2), (24, 26, 32))
+    sheet = Image.new("RGB", (cell * 4, (cell + hdr) * 2), (24, 26, 32))
     draw = ImageDraw.Draw(sheet)
     for idx, (label, path) in enumerate(panels):
-        r, c = divmod(idx, 3)
+        r, c = divmod(idx, 4)
         x0, y0 = c * cell, r * (cell + hdr)
         draw.rectangle([x0, y0, x0 + cell - 1, y0 + hdr - 1], fill=(16, 18, 24))
         draw.text((x0 + 8, y0 + 6), label, fill=(235, 240, 250))
@@ -191,7 +262,7 @@ def _build_split_qa_sheet(split_root: Path, qwen_png: Path | None, hat_dir: Path
             oy = y0 + hdr + (cell - rgb.height) // 2
             sheet.paste(rgb, (ox, oy))
         else:
-            draw.text((x0 + 95, y0 + hdr + 150), "(empty / missing)", fill=(160, 165, 175))
+            draw.text((x0 + 85, y0 + hdr + 145), "(empty / missing)", fill=(160, 165, 175))
     out_path = split_root / "split_qa_sheet.png"
     sheet.save(out_path)
     return out_path
@@ -297,7 +368,13 @@ def inspect_split_layers(project_dir: Path, attempt: int) -> dict:
         "headwear_px": hw_ref_px,
         "has_lining": hf_ref_p is not None and hl_ref_p is not None,
     }
-    qa_sheet = _build_split_qa_sheet(split_root, qwen_png if qwen_png.is_file() else None, hat_dir)
+    recon_mismatch, diff_heatmap = _compute_reconstruction_mismatch(split_root, qwen_dir)
+    qa_sheet = _build_split_qa_sheet(
+        split_root,
+        qwen_png if qwen_png.is_file() else None,
+        hat_dir,
+        diff_heatmap=diff_heatmap,
+    )
 
     return {
         "ok": True,
@@ -308,6 +385,7 @@ def inspect_split_layers(project_dir: Path, attempt: int) -> dict:
         "scalp_check": scalp_info,
         "headwear_hint": head_clip_hint,
         "refined_headwear": refined_hw,
+        "reconstruction_mismatch": recon_mismatch,
         "qa_sheet": str(qa_sheet) if qa_sheet else None,
     }
 

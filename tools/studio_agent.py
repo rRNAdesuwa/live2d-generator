@@ -343,8 +343,9 @@ AGENT_SYSTEM_PROMPT = (
     "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为最高画质（Ultra-4K 3840×3840）可播放的 Live2D 模型。\n"
     "请严格按以下闭环依次调用工具，禁止凭空编造结果：\n"
     "1. 调用 run_seethrough_split 完成原生分层（默认走 HF 专享 L40S GPU，严禁 ZeroGPU；如已拆层则直接检查）。\n"
-    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界与头饰/帽/耳罩裁切情况，并目视检查返回的 6 格拆层对照图。\n"
+    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界、头饰/帽/耳罩裁切以及 reconstruction_mismatch（原图 vs SeeThrough 重建差异），并目视检查返回的 8 格拆层对照图（重点对比第 1 格原图、第 2 格 reconstruction、第 3 格红色漏件热力图与第 8 格 bottomwear，核对是否存在 SeeThrough 漏拆不对称外裙/外套/披肩/大围裙的问题）。\n"
     "3. 依据实测数据自主决策升级与修复：\n"
+    "   - 若 reconstruction_mismatch.missing_garment_warning 为 true，或在 8 格图第 2–3 格中肉眼可见大块外裙/外套/围裙被 SeeThrough 漏拆丢失，必须在汇报与总结中明确指出具体漏拆部位（例如外层深色裙摆被模型吞掉），提醒用户可微调立绘对比度或改用单层裙型立绘重拆；\n"
     "   - 【默认必跑最高画质升级】调用 upgrade_split_to_ultra4k 执行方案 1（保留原生 1280×1280 Group 1 raw_head + 纯 CPU RealESRGAN Voronoi RGB / 平滑 Lanczos Alpha 升级至 3840×3840，并在 /refine_head 完成后立即暂停 HF L40S 停止计费）：\n"
     "     * 若角色有明显帽子/猫耳帽/耳罩/大头饰且默认 headwear 缺失或被裁切，同时传入 suggested_head_crop_xyxy 与简洁英文 headwear_prompt（以 headwear, 开头）；\n"
     "     * 若默认 headwear 已完整或角色无帽，传入 headwear_prompt=\"\"（空字符串，严禁瞎编头饰词防幻觉）以无损获取 1280×1280 raw_head。\n"
@@ -1769,7 +1770,7 @@ class JobRunner:
                             set_step('qa', 'running', '正在检查拆层完整性、头皮越界与帽子/头饰裁切情况…')
                             tool_res = arp.inspect_split_layers(run, attempt)
                             if tool_res.get('qa_sheet') and Path(tool_res['qa_sheet']).is_file():
-                                pending_visuals.append(('拆层视觉对照图（请亲眼检查 qwen、face、前后发、headwear 与裙子）', Path(tool_res['qa_sheet'])))
+                                pending_visuals.append(('拆层 8 格视觉对照图（请亲眼对比第 1 格原图、第 2 格 reconstruction、第 3 格漏件热力图以及 face、前后发、headwear、bottomwear）', Path(tool_res['qa_sheet'])))
 
                         elif fn_name == 'run_fix_face_scalp':
                             rec['phase'] = 'qa'
