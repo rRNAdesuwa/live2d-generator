@@ -1,0 +1,1419 @@
+"""Embedded DSH-free backend pipeline agent for Live2D Web Studio.
+
+No standalone chat page and no bloated markdown doc prompts:
+Once a user approves a generated character image (or immediately in beginner default mode),
+the embedded backend pipeline automatically orchestrates:
+  1. SeeThrough native layer splitting
+  2. Automated layer QA & rework decisions (scalp overpaint auto-trim via fix_face_scalp.py,
+     hat/headwear crop completeness audit, essential layer presence check)
+  3. Downstream PSD export & native rigging handoff with live structured step progress.
+"""
+from pathlib import Path
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / 'tools') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'tools'))
+WORKSPACE = ROOT / 'workspace'
+CONFIG_DIR = ROOT / 'config'
+ENV_FILE = ROOT / '.env'
+USER_PROVIDERS_FILE = CONFIG_DIR / 'gen_providers.json'
+EXAMPLE_PROVIDERS_FILE = CONFIG_DIR / 'gen_providers.example.json'
+PYTHON_EXE = ROOT / '.local/see-through-env/Scripts/python.exe'
+if not PYTHON_EXE.is_file():
+    PYTHON_EXE = Path(sys.executable)
+
+ENV_KEYS = (
+    'LIVE2D_AGENT_API_BASE',
+    'LIVE2D_AGENT_MODEL',
+    'LIVE2D_AGENT_API_KEY',
+    'HF_TOKEN',
+    'LIVE2D_HF_BACKEND',
+)
+
+
+def load_dotenv() -> dict[str, str]:
+    """Load key=value pairs from project root .env into os.environ (without overwriting explicit shell env)."""
+    loaded = {}
+    if not ENV_FILE.is_file():
+        return loaded
+    for raw in ENV_FILE.read_text(encoding='utf-8-sig').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        k, v = line.split('=', 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k:
+            loaded[k] = v
+            if v and not os.environ.get(k):
+                os.environ[k] = v
+    return loaded
+
+
+def _mask_secret(val: str) -> str:
+    if not val:
+        return ''
+    if len(val) <= 8:
+        return '*' * len(val)
+    return f'{val[:4]}...{val[-4:]}'
+
+
+def get_env_status() -> dict:
+    file_vals = load_dotenv()
+    api_base = os.environ.get('LIVE2D_AGENT_API_BASE') or file_vals.get('LIVE2D_AGENT_API_BASE') or 'https://api.deepseek.com/v1'
+    model = os.environ.get('LIVE2D_AGENT_MODEL') or file_vals.get('LIVE2D_AGENT_MODEL') or 'deepseek-flash'
+    api_key = os.environ.get('LIVE2D_AGENT_API_KEY') or os.environ.get('DEEPSEEK_API_KEY') or os.environ.get('OPENAI_API_KEY') or file_vals.get('LIVE2D_AGENT_API_KEY') or ''
+    hf_token = os.environ.get('HF_TOKEN') or file_vals.get('HF_TOKEN') or ''
+    hf_cached = False
+    if not hf_token:
+        try:
+            from huggingface_hub import get_token
+            hf_cached = bool(get_token())
+        except Exception:
+            hf_cached = False
+    hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'local'
+    return {
+        'env_file_exists': ENV_FILE.is_file(),
+        'agent_api_base': api_base,
+        'agent_model': model,
+        'agent_key_set': bool(api_key),
+        'agent_key_masked': _mask_secret(api_key),
+        'hf_token_set': bool(hf_token or hf_cached),
+        'hf_token_masked': _mask_secret(hf_token) if hf_token else ('(已登录本机 HF 缓存)' if hf_cached else ''),
+        'hf_backend': hf_backend,
+    }
+
+
+def save_env_values(updates: dict) -> dict:
+    """Update allowed keys in gitignored project root .env and active process os.environ."""
+    existing_lines = ENV_FILE.read_text(encoding='utf-8-sig').splitlines() if ENV_FILE.is_file() else []
+    clean_updates = {}
+    for k in ENV_KEYS:
+        if k in updates and updates[k] is not None:
+            val = str(updates[k]).strip()
+            # Ignore empty secret fields so user doesn't accidentally wipe existing key when editing base URL
+            if k in ('LIVE2D_AGENT_API_KEY', 'HF_TOKEN') and val == '':
+                continue
+            clean_updates[k] = val
+            if val:
+                os.environ[k] = val
+            else:
+                os.environ.pop(k, None)
+
+    seen = set()
+    new_lines = []
+    for raw in existing_lines:
+        stripped = raw.strip()
+        if stripped and not stripped.startswith('#') and '=' in stripped:
+            key = stripped.split('=', 1)[0].strip()
+            if key in clean_updates:
+                new_lines.append(f'{key}={clean_updates[key]}')
+                seen.add(key)
+                continue
+        new_lines.append(raw)
+    for k, v in clean_updates.items():
+        if k not in seen:
+            new_lines.append(f'{k}={v}')
+    ENV_FILE.write_text('\n'.join(new_lines).rstrip('\n') + '\n', encoding='utf-8')
+    return get_env_status()
+
+
+load_dotenv()
+
+
+def load_providers_config() -> dict:
+    src = USER_PROVIDERS_FILE if USER_PROVIDERS_FILE.is_file() else EXAMPLE_PROVIDERS_FILE
+    if not src.is_file():
+        return {'default_provider': 'qwen-default', 'providers': {'qwen-default': {'type': 'qwen-default'}}}
+    return json.loads(src.read_text(encoding='utf-8-sig'))
+
+
+def save_providers_config(data: dict) -> Path:
+    if not isinstance(data, dict) or not isinstance(data.get('providers'), dict):
+        raise ValueError('Config must be a JSON object containing a "providers" dict')
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    USER_PROVIDERS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return USER_PROVIDERS_FILE
+
+
+def active_providers_file() -> Path:
+    return USER_PROVIDERS_FILE if USER_PROVIDERS_FILE.is_file() else EXAMPLE_PROVIDERS_FILE
+
+
+def _safe_project_dir(project: str) -> Path:
+    p = (WORKSPACE / project).resolve()
+    if not p.is_relative_to(WORKSPACE.resolve()) or p == WORKSPACE.resolve():
+        raise ValueError(f'Unsafe project name: {project}')
+    return p
+
+
+def get_project_status(project: str) -> dict:
+    run = _safe_project_dir(project)
+    plan_path = run / 'raw/config/plan.json'
+    if not plan_path.is_file():
+        return {'project': project, 'exists': False}
+    plan = json.loads(plan_path.read_text(encoding='utf-8-sig'))
+    review_path = run / 'processed/config/review.json'
+    reviews = json.loads(review_path.read_text(encoding='utf-8-sig')) if review_path.is_file() else {}
+    base_job = next((j for j in plan.get('jobs', []) if j.get('kind') == 'base'), None) or {}
+    vid = base_job.get('id', 'base_open')
+    cur_attempt = int(base_job.get('attempt', 1))
+
+    attempts = []
+    gen_root = run / 'raw/generated' / vid
+    if gen_root.is_dir():
+        for adir in sorted(gen_root.glob('a*')):
+            png = adir / 'qwen.png'
+            meta_f = adir / 'qwen.json'
+            if png.is_file():
+                rec = json.loads(meta_f.read_text(encoding='utf-8-sig')) if meta_f.is_file() else {}
+                attempts.append({
+                    'attempt': int(adir.name[1:]) if adir.name[1:].isdigit() else 0,
+                    'dir': adir.name,
+                    'image_rel': png.relative_to(WORKSPACE).as_posix(),
+                    'sha256': rec.get('output_sha256'),
+                    'backend': rec.get('backend'),
+                    'canvas': rec.get('canvas'),
+                    'finished_utc': rec.get('finished_utc'),
+                })
+
+    ref_png = run / 'raw/config/qwen_reference.png'
+    rev = reviews.get(vid, {})
+    split_receipt = run / 'raw/splited' / vid / f'a{cur_attempt:02d}' / 'execution-receipt.json'
+    audit_file = run / 'processed/config/auto_pipeline_audit.json'
+    audit = json.loads(audit_file.read_text(encoding='utf-8-sig')) if audit_file.is_file() else None
+    latest_sha = attempts[-1]['sha256'] if attempts else None
+    user_approved = bool(rev.get('user_approved') and latest_sha and rev.get('user_approved_sha256') == latest_sha)
+    waiting_approval = bool(plan.get('require_user_approval') and attempts and not user_approved)
+
+    return {
+        'project': project,
+        'exists': True,
+        'gen_mode': plan.get('gen_mode', 'default'),
+        'provider': (plan.get('provider') or {}).get('name') or (plan.get('provider') or {}).get('type', 'qwen-default'),
+        'require_user_approval': bool(plan.get('require_user_approval', False)),
+        'waiting_user_approval': waiting_approval,
+        'user_approved': user_approved,
+        'current_attempt': cur_attempt,
+        'prompt': base_job.get('prompt', ''),
+        'canvas': plan.get('generation_canvas'),
+        'reference_rel': ref_png.relative_to(WORKSPACE).as_posix() if ref_png.is_file() else None,
+        'attempts': attempts,
+        'latest_image_rel': attempts[-1]['image_rel'] if attempts else None,
+        'review': rev,
+        'split_completed': split_receipt.is_file(),
+        'pipeline_audit': audit,
+    }
+
+
+def list_projects() -> list[dict]:
+    if not WORKSPACE.is_dir():
+        return []
+    items = []
+    for child in sorted(WORKSPACE.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if child.is_dir() and (child / 'raw/config/plan.json').is_file():
+            try:
+                st = get_project_status(child.name)
+                items.append({
+                    'project': st['project'],
+                    'gen_mode': st['gen_mode'],
+                    'provider': st['provider'],
+                    'current_attempt': st['current_attempt'],
+                    'waiting_user_approval': st['waiting_user_approval'],
+                    'user_approved': st['user_approved'],
+                    'split_completed': st['split_completed'],
+                    'latest_image_rel': st['latest_image_rel'],
+                })
+            except Exception:
+                continue
+    return items[:40]
+
+
+def discover_models(extra_model: Path | None = None) -> list[dict]:
+    found = []
+    seen = set()
+    candidates = []
+    if extra_model and Path(extra_model).is_file():
+        candidates.append(Path(extra_model).resolve())
+    for root_dir in (WORKSPACE, ROOT / 'output'):
+        if root_dir.is_dir():
+            for p in root_dir.rglob('*.model3.json'):
+                candidates.append(p.resolve())
+    for p in sorted(candidates, key=lambda x: x.stat().st_mtime, reverse=True):
+        sp = str(p)
+        if sp in seen:
+            continue
+        seen.add(sp)
+        label = p.stem.replace('.model3', '')
+        try:
+            rel = p.relative_to(ROOT).as_posix()
+        except ValueError:
+            rel = sp
+        found.append({'id': sp, 'label': label, 'rel': rel, 'path': sp})
+    return found[:30]
+
+
+def _inspect_and_autofix_split(run: Path, attempt: int, log_fn) -> dict:
+    """Embedded autonomous layer QA & rework decision step (DSH-free):
+      - Verifies essential semantic layers (face, front hair, back hair, eyewhite, irides, eyelash, mouth)
+      - Automatically detects and trims face.png scalp overpaint via tools/fix_face_scalp.py
+      - Checks headwear/hat crop completeness and flags whether custom head-box refine is recommended
+    """
+    from PIL import Image
+    import numpy as np
+
+    split_dir = run / 'raw/splited/base_open' / f'a{attempt:02d}/qwen'
+    if not split_dir.is_dir():
+        return {'status': 'missing_split_dir', 'dir': str(split_dir)}
+
+    essential = ['face', 'front hair', 'back hair', 'eyewhite', 'irides', 'eyelash', 'mouth', 'topwear']
+    layer_stats = {}
+    missing_essential = []
+    for tag in essential + ['headwear', 'eyebrow', 'nose', 'neck', 'bottomwear', 'legwear']:
+        p = split_dir / f'{tag}.png'
+        if not p.is_file():
+            layer_stats[tag] = {'present': False, 'px': 0}
+            if tag in essential:
+                missing_essential.append(tag)
+            continue
+        arr = np.array(Image.open(p).convert('RGBA'))
+        nz = int((arr[..., 3] > 16).sum())
+        layer_stats[tag] = {'present': nz > 0, 'px': nz}
+        if nz == 0 and tag in essential:
+            missing_essential.append(tag)
+
+    log_fn(f'[AutoAgent QA] 拆层检查：必选层缺失={missing_essential or "无"}，headwear_px={layer_stats.get("headwear", {}).get("px", 0)}')
+
+    # Auto-fix face.png exposed scalp overpaint if present
+    scalp_result = None
+    face_p = split_dir / 'face.png'
+    fh_p = split_dir / 'front hair.png'
+    bh_p = split_dir / 'back hair.png'
+    if face_p.is_file() and fh_p.is_file() and bh_p.is_file():
+        fixed_face = split_dir.parent / 'face_trimmed_auto.png'
+        preview_face = split_dir.parent / 'face_scalp_preview.png'
+        cmd = [
+            str(PYTHON_EXE), '-B', str(ROOT / 'tools/fix_face_scalp.py'),
+            '--face', str(face_p), '--front-hair', str(fh_p), '--back-hair', str(bh_p),
+            '--output', str(fixed_face), '--preview', str(preview_face),
+        ]
+        if (split_dir / 'eyebrow.png').is_file():
+            cmd += ['--eyebrow', str(split_dir / 'eyebrow.png')]
+        if (split_dir / 'eyewhite.png').is_file():
+            cmd += ['--eyewhite', str(split_dir / 'eyewhite.png')]
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                scalp_result = json.loads(proc.stdout.strip().splitlines()[-1])
+                log_fn(
+                    f"[AutoAgent QA] 头皮越界检测: before={scalp_result.get('exposed_scalp_before_px')}px -> "
+                    f"after={scalp_result.get('exposed_scalp_after_px')}px"
+                )
+            except Exception:
+                scalp_result = {'raw': proc.stdout.strip()[-300:]}
+
+    audit = {
+        'status': 'needs_rework' if missing_essential else 'qa_passed',
+        'attempt': attempt,
+        'missing_essential': missing_essential,
+        'layers': layer_stats,
+        'scalp_check': scalp_result,
+        'checked_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+    }
+    audit_path = run / 'processed/config/auto_pipeline_audit.json'
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    audit_path.write_text(json.dumps(audit, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    return audit
+
+
+AGENT_SYSTEM_PROMPT = (
+    "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为可播放的 Live2D 模型。\n"
+    "请严格按以下闭环依次调用工具，禁止凭空编造结果：\n"
+    "1. 调用 run_seethrough_split 完成原生分层（如已拆层则直接检查）。\n"
+    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界与头饰/帽/耳罩裁切情况。\n"
+    "3. 依据实测数据自主决策修复：\n"
+    "   - 若 scalp_check.recommend_trim 为 true（露头皮 >= 80px），调用 run_fix_face_scalp 修剪越界头皮；\n"
+    "   - 若角色有明显帽子/耳罩/大头饰且 headwear 像素过少（< 1200px）或疑似被默认头框裁切，可调用 run_refine_head_hat 补拆头饰；\n"
+    "   - 若核心必选层（face/eyewhite/irides/eyelash/mouth/front hair/back hair）严重缺失，停止并说明返工原因。\n"
+    "4. 调用 build_psd_and_materials 封装验证 PSD 并生成 auto_materials.json。\n"
+    "5. 调用 run_cubism_native_rigging 执行 Cubism 5.3.04 原生全身/面部转向 + 前后发紧密包围盒 + 无残线眨眼 + v9 圆润嘴部 + 身体 X/Y/Z 与呼吸 + 头发/衣摆原生物理(.physics3.json) + 导出运行包。\n"
+    "6. 调用 verify_runtime_sdk 在官方 Cubism WebGL2 SDK 中实播校验（nonfinite==0, flipped==0, load_errors==[]），并仔细目视检查返回的 9 格实拍图：先核对左侧 full_body_neutral 全身图是否双臂、双手、上衣、裙子、袜子、靴子全部完整无缺失，且背景四周无任何漂浮色块/杂块/幻觉块（若缺失肢体或背景存在漂浮杂块严禁放行！），再核对右侧 8 组头部近景（左右/上下转头、无残线闭眼、v9 笑口、Z 轴倾斜、额顶无露头皮、头饰跟随）。\n"
+    "7. 仅当数值与视觉实拍均通过后，调用 finish_and_load_preview 将最终 .model3.json 自动载入网页预览并汇报精简验收结论。"
+)
+
+AGENT_TOOLS = [
+    {
+        'type': 'function',
+        'function': {
+            'name': 'run_seethrough_split',
+            'description': '对当前项目已通过的立绘执行 SeeThrough 原生拆层（自动按当前 HF ZeroGPU 或本机后端执行）。',
+            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'inspect_split_layers',
+            'description': '检查当前拆层产物的所有语义部件像素数、包围盒、头皮越界数值与建议头框坐标。',
+            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'run_fix_face_scalp',
+            'description': '运行 fix_face_scalp.py 修剪 face.png 额顶/太阳穴越界头皮，保留真实额头与眼下脸颊。',
+            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'run_refine_head_hat',
+            'description': '当默认拆层的帽子/耳罩/大头饰缺失或被裁切时，使用自定义大头框重新补拆原生 Group 1 头饰层。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'crop_xyxy': {
+                        'type': 'array',
+                        'items': {'type': 'integer'},
+                        'description': '原图 qwen.png 上的头框 [x0, y0, x1, y1]，可参考 inspect_split_layers 返回的 suggested_head_crop_xyxy',
+                    },
+                    'headwear_prompt': {
+                        'type': 'string',
+                        'description': '英文帽型或头饰描述，以 headwear, 开头，如 headwear, fluffy white earmuffs with ribbon',
+                    },
+                    'split_lining': {
+                        'type': 'boolean',
+                        'description': '宽檐帽/深帽需要按深度拆分前帽面与后帽衬时设为 true；耳罩/发饰设为 false',
+                    },
+                },
+                'required': ['crop_xyxy', 'headwear_prompt'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'build_psd_and_materials',
+            'description': '按正确前后层序封装验证 PSD 并生成 Cubism 原生绑定所需的 auto_materials.json。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'hair_layout': {'type': 'string', 'enum': ['rear_curtain', 'front_draped_twin_tails', 'mixed', 'other']},
+                    'neckwear_kind': {'type': 'string', 'enum': ['none', 'choker', 'other']},
+                    'use_trimmed_face': {'type': 'boolean', 'description': '若运行过 run_fix_face_scalp 则设为 true'},
+                    'use_refined_headwear': {'type': 'boolean', 'description': '若运行过 run_refine_head_hat 则设为 true'},
+                    'split_hat_lining': {'type': 'boolean', 'description': '若拆出了 hat_lining.png 则设为 true'},
+                    'observation': {'type': 'string', 'description': '简短记录本次拆层观察'},
+                },
+                'required': ['hair_layout', 'neckwear_kind'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'run_cubism_native_rigging',
+            'description': '执行完整的 Cubism 5.3.04 原生绑定（静态导入、全身变形器、AutoFace 单轴+四角、前发贴廓+后发负视差、无残线眨眼、v9 圆润嘴部、头饰/视线/眉/呼吸与正式导出运行包）。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'materials_path': {'type': 'string', 'description': 'build_psd_and_materials 返回的 materials 路径'},
+                    'mouth_kind': {'type': 'string', 'enum': ['normal', 'canine', 'shark', 'vampire']},
+                    'motion_level': {'type': 'integer', 'description': 'Cubism 原生面部转向幅度等级 1..10，默认 10'},
+                },
+                'required': ['materials_path'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'verify_runtime_sdk',
+            'description': '在官方 Cubism WebGL2 SDK 中实播校验最终导出的 .model3.json，检查 nonfinite、flipped 与 8 姿态实拍。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'model3_path': {'type': 'string', 'description': 'run_cubism_native_rigging 返回的 model3 路径'},
+                },
+                'required': ['model3_path'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'finish_and_load_preview',
+            'description': '完成全流程并将最终通过校验的 .model3.json 自动载入 Web Studio 实时预览标签页。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'model3_path': {'type': 'string', 'description': '最终 .model3.json 绝对路径'},
+                    'summary': {'type': 'string', 'description': '面向用户的简洁完成总结'},
+                },
+                'required': ['model3_path', 'summary'],
+            },
+        },
+    },
+]
+
+
+def _encode_image_data_url(img_path: Path, max_side: int = 896) -> str:
+    from PIL import Image
+    im = Image.open(img_path).convert('RGBA')
+    bg = Image.new('RGBA', im.size, (230, 234, 240, 255))
+    bg.alpha_composite(im)
+    rgb = bg.convert('RGB')
+    rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    rgb.save(buf, format='JPEG', quality=86)
+    return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
+
+
+def _get_agent_credentials() -> tuple[str, str, str]:
+    file_vals = load_dotenv()
+    api_base = os.environ.get('LIVE2D_AGENT_API_BASE') or file_vals.get('LIVE2D_AGENT_API_BASE') or 'https://api.deepseek.com/v1'
+    model = os.environ.get('LIVE2D_AGENT_MODEL') or file_vals.get('LIVE2D_AGENT_MODEL') or 'deepseek-flash'
+    api_key = (
+        os.environ.get('LIVE2D_AGENT_API_KEY')
+        or os.environ.get('DEEPSEEK_API_KEY')
+        or os.environ.get('OPENAI_API_KEY')
+        or file_vals.get('LIVE2D_AGENT_API_KEY')
+        or ''
+    ).strip()
+    return api_base, api_key, model
+
+
+def compose_qwen_prompt_with_ds(
+    ref_image: Path | None,
+    canvas: tuple[int, int] = (960, 1664),
+    user_notes: str = '',
+    revision_notes: str = '',
+    prev_image: Path | None = None,
+) -> dict:
+    """Have multimodal DeepSeek (deepseek-flash) look at the reference image and write a clean,
+    character-accurate orthographic Live2D Qwen prompt with ZERO irrelevant accessory priming.
+    """
+    api_base, api_key, model = _get_agent_credentials()
+    if not api_key:
+        return {'ok': False, 'error': 'LIVE2D_AGENT_API_KEY not set'}
+
+    w, h = canvas
+    sys_msg = (
+        "你是 Live2D 立绘提示词专家。请仔细观察用户上传的角色参考图，为 Qwen 图像编辑模型编写一段可直接提交的中文提示词，"
+        "把角色重绘为适合 Live2D 拆层与绑定的标准正交正面全身立绘。\n"
+        "硬性规则（必须遵守）：\n"
+        "1. 【最高优先级 · 放在提示词最开头】强制校正参考图的歪头、侧脸或俯拍/仰拍角度："
+        "明确写明“彻底取消参考图的歪头与俯拍视角，将头部与颈部完全扶正为 0 度绝对水平正视——头颈笔直竖立，"
+        "左右双眼瞳孔中心严格处于同一条水平线上（绝对等高，严禁任何向左或向右歪头），鼻尖、嘴心与下巴严格对齐同一条竖直中线，双肩绝对等高”。\n"
+        "2. 只描述参考图中角色**实际存在**的发型、发色挑染、瞳色、头饰、服装、袜子（如深灰中筒袜/长筒袜/短袜）、鞋靴与配色；"
+        "如果角色**没有戴帽子**，严禁在提示词中出现任何“帽子/帽檐/帽顶/贝雷帽”字眼（反而要明确写“不戴帽子、保留原头顶发型与原有发饰”）；"
+        "如果角色没有翅膀或尾巴，也严禁提及翅膀/尾巴。\n"
+        "3. 【自然柔和的五指双手】双臂自然垂落成低位 A 字站姿（微离躯干，空手不遮挡衣服），"
+        "两只手掌与五指完整清晰地伸出袖口之外，**手指自然微拢放松、手掌柔和饱满、每只手清晰画出正常比例的 5 根手指（绝不夸张岔开成细长爪状，绝不少指、多指、变形或被长袖吞没）**。\n"
+        "4. 严格保持参考图原本的二次元少女头身比与腿长比例（约 5～5.5 头身，上下身与小腿比例自然娇小协调），"
+        "**严禁将腿部拉长成超模/九头身细长腿比例**；同时忠实保留原图的袜子长度、裙长与鞋靴款式。\n"
+        "5. 水平正交正平视全身站立：双眼最大睁开直视镜头，嘴自然闭合，双腿并排直立留自然腿缝，两鞋平齐正朝镜头，头顶到鞋底完整入画。\n"
+        "6. 去除杂乱背景、雪景/光效/呼吸白雾、以及会遮挡手臂或身体的手持背包/画板/手提箱，统一使用纯近白浅灰单色背景。\n"
+        f"7. 末尾写明画幅：输出一张宽{w}高{h}像素（{w}x{h}）的完整正面全身立绘。\n"
+        "8. 只输出最终可直接提交的中文提示词正文，不要输出任何 Markdown 标题、解释或多余前后缀。"
+    )
+    user_content: list[dict] = []
+    text_parts = ["请观察参考角色并编写用于 Qwen 的正面全身 Live2D 立绘提示词。"]
+    if user_notes:
+        text_parts.append(f"用户补充要求：{user_notes}")
+    if revision_notes:
+        text_parts.append(f"这是一次修图返工，对上一版的修改意见是：{revision_notes}。请把针对这些问题的强制校正要求放在提示词最开头。")
+    user_content.append({'type': 'text', 'text': '\n'.join(text_parts)})
+    if ref_image and ref_image.is_file():
+        user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(ref_image, max_side=768)}})
+    if prev_image and prev_image.is_file():
+        user_content.append({'type': 'text', 'text': '下方是上一版生成的结果图，请对照指出问题并在新提示词开头修正：'})
+        user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(prev_image, max_side=768)}})
+
+    resp = _call_deepseek_chat(
+        [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_content}],
+        tools=[],
+        api_base=api_base,
+        api_key=api_key,
+        model=model,
+    )
+    msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
+    prompt_text = (msg.get('content') or '').strip()
+    if not prompt_text:
+        return {'ok': False, 'error': 'DeepSeek returned empty prompt'}
+    return {'ok': True, 'model': model, 'prompt': prompt_text}
+
+
+def _extract_json_object(raw: str) -> dict:
+    txt = (raw or '').strip()
+    if txt.startswith('```'):
+        lines = txt.splitlines()
+        if lines and lines[0].startswith('```'):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith('```'):
+            lines = lines[:-1]
+        txt = '\n'.join(lines).strip()
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    s = txt.find('{')
+    e = txt.rfind('}')
+    if s >= 0 and e > s:
+        try:
+            obj = json.loads(txt[s:e + 1])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return {}
+
+
+def _build_qwen_qa_zoom_sheet(gen_image: Path) -> Path:
+    """Build a 3-panel zoomed QA inspection sheet (Face with 0-deg cyan horizontal reference grid +
+    Viewer-Left Hand 4x zoom + Viewer-Right Hand 4x zoom) so multimodal deepseek-flash can reliably
+    spot head tilt (>3 deg) and deformed/4-finger/claw hands before SeeThrough split.
+    """
+    from PIL import Image, ImageDraw
+    import numpy as np
+
+    im = Image.open(gen_image).convert('RGB')
+    arr = np.asarray(im, dtype=np.int16)
+    h, w = arr.shape[:2]
+    # Estimate background color from image corners
+    corners = np.concatenate([
+        arr[:12, :12].reshape(-1, 3),
+        arr[:12, -12:].reshape(-1, 3),
+        arr[-12:, :12].reshape(-1, 3),
+        arr[-12:, -12:].reshape(-1, 3),
+    ], axis=0)
+    bg = np.median(corners, axis=0)
+    fg = np.max(np.abs(arr - bg[None, None, :]), axis=2) > 14
+    ys, xs = np.where(fg)
+    if xs.size < 100:
+        x0, y0, x1, y1 = int(w * 0.15), int(h * 0.05), int(w * 0.85), int(h * 0.95)
+    else:
+        x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+    char_h = max(120, y1 - y0)
+    cx = (x0 + x1) // 2
+
+    def _safe_square_crop(center_x: int, center_y: int, side: int) -> Image.Image:
+        side = max(96, min(side, min(w, h)))
+        cx0 = max(0, min(w - side, center_x - side // 2))
+        cy0 = max(0, min(h - side, center_y - side // 2))
+        return im.crop((cx0, cy0, cx0 + side, cy0 + side))
+
+    # 1. Face zoom (top ~28% of character) with cyan horizontal level grid + red vertical centerline
+    face_side = max(180, int(char_h * 0.27))
+    face_cy = y0 + int(char_h * 0.14)
+    face_crop = _safe_square_crop(cx, face_cy, face_side).resize((384, 384), Image.Resampling.LANCZOS)
+    f_draw = ImageDraw.Draw(face_crop)
+    for gy in range(16, 384, 16):
+        f_draw.line([(0, gy), (383, gy)], fill=(0, 195, 220), width=1)
+    f_draw.line([(192, 0), (192, 383)], fill=(230, 50, 50), width=1)
+
+    # 2 & 3. Viewer-left and viewer-right hand crops: find outermost foreground tips in y in [0.36..0.66] of char_h
+    band_y0 = max(0, y0 + int(char_h * 0.36))
+    band_y1 = min(h, y0 + int(char_h * 0.68))
+    band_fg = fg[band_y0:band_y1, :]
+    hand_side = max(140, int(char_h * 0.145))
+
+    def _hand_crop(is_left: bool) -> Image.Image:
+        sub = band_fg[:, :cx] if is_left else band_fg[:, cx:]
+        hy, hx = np.where(sub)
+        if hx.size < 20:
+            hx_c = x0 + int((cx - x0) * 0.25) if is_left else x1 - int((x1 - cx) * 0.25)
+            hy_c = y0 + int(char_h * 0.54)
+        else:
+            if is_left:
+                # Focus on outermost 8% x pixels (fingertips / hand outer edge)
+                thresh_x = np.percentile(hx, 6)
+                tip_mask = hx <= thresh_x + 12
+                hx_c = int(np.median(hx[tip_mask])) + 18
+                hy_c = band_y0 + int(np.median(hy[tip_mask])) - 6
+            else:
+                thresh_x = np.percentile(hx, 94)
+                tip_mask = hx >= thresh_x - 12
+                hx_c = cx + int(np.median(hx[tip_mask])) - 18
+                hy_c = band_y0 + int(np.median(hy[tip_mask])) - 6
+        return _safe_square_crop(hx_c, hy_c, hand_side).resize((384, 384), Image.Resampling.LANCZOS)
+
+    left_hand = _hand_crop(True)
+    right_hand = _hand_crop(False)
+
+    hdr = 28
+    sheet = Image.new('RGB', (384 * 3, 384 + hdr), (18, 20, 26))
+    draw = ImageDraw.Draw(sheet)
+    panels = [
+        ('FACE_ZOOM (cyan=0deg level, red=center)', face_crop),
+        ('VIEWER_LEFT_HAND_ZOOM (check 5 fingers)', left_hand),
+        ('VIEWER_RIGHT_HAND_ZOOM (check 5 fingers)', right_hand),
+    ]
+    for idx, (label, pim) in enumerate(panels):
+        px = idx * 384
+        draw.rectangle([px, 0, px + 383, hdr - 1], fill=(12, 14, 18))
+        draw.text((px + 8, 7), label, fill=(236, 240, 248))
+        sheet.paste(pim, (px, hdr))
+    out_p = gen_image.with_name('qwen_qa_zoom.png')
+    sheet.save(out_p)
+    return out_p
+
+
+def review_qwen_image_with_ds(
+    ref_image: Path | None,
+    gen_image: Path,
+    current_prompt: str = '',
+    canvas: tuple[int, int] = (960, 1664),
+) -> dict:
+    """Have multimodal DeepSeek (deepseek-flash) visually compare the generated qwen.png AND its
+    high-res face horizontal-grid + 4x left/right hand zoom sheet against the reference image BEFORE
+    SeeThrough split, strictly catching head tilt, finger deformities, elongated legs, missing socks,
+    or hallucinated hats.
+    """
+    api_base, api_key, model = _get_agent_credentials()
+    if not api_key:
+        return {'ok': False, 'error': 'LIVE2D_AGENT_API_KEY not set'}
+    if not gen_image.is_file():
+        return {'ok': False, 'error': f'generated image not found: {gen_image}'}
+
+    zoom_sheet = _build_qwen_qa_zoom_sheet(gen_image)
+
+    w, h = canvas
+    sys_msg = (
+        "你是极其严谨的 Live2D 原画质检总监。你会同时看到：\n"
+        "- 【图1】用户上传的原始角色参考图\n"
+        "- 【图2】本次 Qwen 生成的正面全身立绘候选图\n"
+        "- 【图3】图2 的 3 格高清特写（左格：带青色 0° 水平参考线与红色垂直中线的面部放大图；中格：画面左手 4x 特写；右格：画面右手 4x 特写）\n\n"
+        "必须逐项严查以下 6 条硬标准（任意一条不通过则 passed 必须为 false）：\n"
+        "1. head_level（看图3左格的青色水平网格线！）：左右两只眼睛的瞳孔中心必须基本落在**同一条青色水平线上**（倾斜 ≤ 3°），"
+        "头颈笔直不歪斜、下巴大致落在红色中线附近。如果明显一高一低（沿用了原图的歪头，两眼高低差达到或超过半个网格/眼高的一半），"
+        "一律判 head_level=false, pose_frontal=false, passed=false！绝不能因为觉得可爱就放过歪头！\n"
+        "2. hands_visible（看图3中格与右格的左右手 4x 放大特写！）：逐根数手指！两只手必须完整伸出袖口外，"
+        "且每只手都必须有自然完整的 **5 根比例正常的手指**（手掌自然、手指柔顺微拢）。如果任意一只手出现：缺手/藏袖、只有 4 根手指、6 根多指、"
+        "手指细长僵硬岔开像鸡爪/蜘蛛爪、断指、融合糊成一团，一律判 hands_visible=false, passed=false！\n"
+        "3. proportions_ok：对照图1的二次元头身比与腿长！只要在 5～6.2 头身自然协调范围内即判 true；"
+        "仅当双腿明显异常拉长（>=6.5 头身大长腿超模化、上下身失调）才判 proportions_ok=false, passed=false。\n"
+        "4. pose_frontal：必须是正交正面平视全身站姿（头颈笔直、双肩等高、双眼全睁直视镜头、嘴自然闭合、双臂低位A字自然垂于两侧、"
+        "双腿并排直立留自然腿缝、两鞋平齐正朝镜头、头顶到鞋底完整无裁切）。\n"
+        "5. outfit_faithful：发型、发色、头饰（若图1没戴帽子，图2凭空多出帽子必须判 false！）、围巾/领结/外套版型/裙子、"
+        "袜子（如图1穿深色中筒袜但图2漏画光腿必须判 false！）与鞋靴须忠实还原，且遮挡身体的手持包/画板/杂物须已清除（允许正常光照下的轻微色阶微差）。\n"
+        "6. no_artifacts：背景干净纯近白浅灰，无多余肢体、无双嘴/怪脸、无明显裁切或脏块。\n\n"
+        "请只输出一个合法 JSON 对象（不要用 Markdown 代码块包裹，不要输出额外解释），字段严格如下：\n"
+        "{\n"
+        '  "passed": true或false,\n'
+        '  "head_level": true或false,\n'
+        '  "hands_visible": true或false,\n'
+        '  "proportions_ok": true或false,\n'
+        '  "pose_frontal": true或false,\n'
+        '  "outfit_faithful": true或false,\n'
+        '  "no_artifacts": true或false,\n'
+        '  "issues": ["若不通过，逐条写明具体缺陷（例如：歪头方向与幅度、左/右手几根指如何畸形）；通过则为空数组"],\n'
+        f'  "revised_prompt": "若 passed 为 false，给出可直接提交给 Qwen 的完整修订版中文提示词（把最关键的校正硬要求放在最开头，例如明确扶正头部消除歪头让双瞳严格水平、明确画好自然微拢的5根手指不要岔开成爪状，末尾保留输出宽{w}高{h}像素（{w}x{h}）的完整正面全身立绘，严禁引入图1不存在的帽子）；若 passed 为 true 则为空字符串"\n'
+        "}"
+    )
+
+    user_content: list[dict] = []
+    if ref_image and ref_image.is_file():
+        user_content.append({'type': 'text', 'text': '【图1：用户上传的原始角色参考图】'})
+        user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(ref_image, max_side=640)}})
+    user_content.append({'type': 'text', 'text': '【图2：本次 Qwen 生成的正面全身立绘候选图】'})
+    user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(gen_image, max_side=832)}})
+    user_content.append({'type': 'text', 'text': '【图3：图2 面部青色0°水平网格放大图 + 画面左右手 4x 特写（请严格核对双瞳是否水平与每只手是否5根自然手指）】'})
+    user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(zoom_sheet, max_side=1152)}})
+    if current_prompt:
+        user_content.append({'type': 'text', 'text': f'本次生成使用的提示词：\n{current_prompt}\n\n请按 6 条硬标准严格视觉复核并只返回 JSON。'})
+    else:
+        user_content.append({'type': 'text', 'text': '请按 6 条硬标准严格视觉复核并只返回 JSON。'})
+
+    resp = _call_deepseek_chat(
+        [{'role': 'system', 'content': sys_msg}, {'role': 'user', 'content': user_content}],
+        tools=[],
+        api_base=api_base,
+        api_key=api_key,
+        model=model,
+    )
+    msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
+    parsed = _extract_json_object(msg.get('content') or '')
+    if not parsed or 'passed' not in parsed:
+        return {'ok': False, 'error': f'DeepSeek visual review returned invalid JSON: {(msg.get("content") or "")[:300]}'}
+
+    # Enforce logical consistency: if any of the 6 core booleans is explicitly False, passed must be False.
+    core_flags = ['head_level', 'hands_visible', 'proportions_ok', 'pose_frontal', 'outfit_faithful', 'no_artifacts']
+    all_core_ok = all(parsed.get(k, True) is not False for k in core_flags)
+    passed = bool(parsed.get('passed')) and all_core_ok
+    issues = [str(x).strip() for x in (parsed.get('issues') or []) if str(x).strip()]
+    revised_prompt = (parsed.get('revised_prompt') or '').strip()
+    if not passed and not revised_prompt:
+        comp = compose_qwen_prompt_with_ds(
+            ref_image=ref_image,
+            canvas=canvas,
+            revision_notes='；'.join(issues) or '彻底扶正头部使双瞳严格水平不歪头、双手自然微拢画好清晰5根手指不畸形、保持正常5头身比例',
+            prev_image=gen_image,
+        )
+        if comp.get('ok'):
+            revised_prompt = comp['prompt']
+
+    return {
+        'ok': True,
+        'model': model,
+        'passed': passed,
+        'head_level': bool(parsed.get('head_level', True)),
+        'hands_visible': bool(parsed.get('hands_visible', True)),
+        'proportions_ok': bool(parsed.get('proportions_ok', True)),
+        'pose_frontal': bool(parsed.get('pose_frontal', True)),
+        'outfit_faithful': bool(parsed.get('outfit_faithful', True)),
+        'no_artifacts': bool(parsed.get('no_artifacts', True)),
+        'issues': issues,
+        'revised_prompt': revised_prompt,
+        'zoom_sheet': str(zoom_sheet),
+    }
+
+
+def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tuple[int, Path]]) -> dict:
+    """When multiple Qwen attempts exist without an outright pass, let multimodal deepseek-flash
+    visually compare them side-by-side against the reference and pick the objectively best attempt.
+    """
+    api_base, api_key, model = _get_agent_credentials()
+    if not api_key or len(candidates) <= 1:
+        return {'ok': False, 'best_attempt': candidates[-1][0] if candidates else 1}
+
+    user_content: list[dict] = []
+    if ref_image and ref_image.is_file():
+        user_content.append({'type': 'text', 'text': '【原始参考图】'})
+        user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(ref_image, max_side=640)}})
+    for att, path in candidates:
+        if path.is_file():
+            user_content.append({'type': 'text', 'text': f'【候选版本 a{att:02d} 全身】'})
+            user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(path, max_side=640)}})
+            zp = path.with_name('qwen_qa_zoom.png')
+            if not zp.is_file():
+                try:
+                    zp = _build_qwen_qa_zoom_sheet(path)
+                except Exception:
+                    zp = None
+            if zp and zp.is_file():
+                user_content.append({'type': 'text', 'text': f'【候选版本 a{att:02d} 面部0°水平网格+左右手4x特写】'})
+                user_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(zp, max_side=960)}})
+    user_content.append({
+        'type': 'text',
+        'text': (
+            '请综合对比以上所有候选版本与原始参考图（严格按优先级：1.头部笔直双瞳严格水平不歪头 > 2.双手五指自然清晰不畸形不少指 > 3.头身比自然不拉长腿 > 4.服装/袜靴/耳饰还原度），'
+            '选出综合最适合送入 Live2D 拆层与绑定的最佳版本。只输出 JSON：{"best_attempt": 整数编号, "reason": "简短理由"}'
+        ),
+    })
+    resp = _call_deepseek_chat(
+        [
+            {'role': 'system', 'content': '你是 Live2D 原画评审专家，只输出合法 JSON 对象。'},
+            {'role': 'user', 'content': user_content},
+        ],
+        tools=[],
+        api_base=api_base,
+        api_key=api_key,
+        model=model,
+    )
+    msg = ((resp.get('choices') or [{}])[0]).get('message') or {}
+    parsed = _extract_json_object(msg.get('content') or '')
+    valid_atts = {att for att, _ in candidates}
+    best = parsed.get('best_attempt')
+    if isinstance(best, int) and best in valid_atts:
+        return {'ok': True, 'best_attempt': best, 'reason': str(parsed.get('reason') or '')}
+    return {'ok': False, 'best_attempt': candidates[-1][0]}
+
+
+def _free_local_comfy_vram(log_fn=None):
+    """Ask local ComfyUI (127.0.0.1:47844) to unload Qwen models & free GPU VRAM before local SeeThrough runs."""
+    try:
+        req = urllib.request.Request(
+            'http://127.0.0.1:47844/free',
+            data=json.dumps({'unload_models': True, 'free_memory': True}).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            r.read()
+        time.sleep(1.5)
+        if log_fn:
+            log_fn('[VRAM] 已通知本机 ComfyUI 卸载 Qwen 权重并释放显存，避免与 SeeThrough 争抢显存。')
+    except Exception:
+        pass
+
+
+def _call_deepseek_chat(messages: list[dict], tools: list[dict], api_base: str, api_key: str, model: str) -> dict:
+    url = api_base.rstrip('/') + '/chat/completions'
+    body: dict = {
+        'model': model,
+        'messages': messages,
+        'max_tokens': 8192,
+        'temperature': 0.1,
+    }
+    if tools:
+        body['tools'] = tools
+        body['tool_choice'] = 'auto'
+    last_exc: Exception | None = None
+    for attempt_idx in range(3):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
+            headers={
+                'Content-Type': 'application/json',
+                'Authorization': f'Bearer {api_key}',
+            },
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                return json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode('utf-8', errors='replace')[:600]
+            if exc.code >= 500 and attempt_idx < 2:
+                last_exc = RuntimeError(f'LLM API HTTP {exc.code}: {err_body}')
+                time.sleep(3 * (attempt_idx + 1))
+                continue
+            raise RuntimeError(f'LLM API HTTP {exc.code}: {err_body}') from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_exc = exc
+            if attempt_idx < 2:
+                time.sleep(3 * (attempt_idx + 1))
+                continue
+            raise
+    raise last_exc or RuntimeError('LLM API request failed')
+
+
+class JobRunner:
+    """Runs generation and DeepSeek-driven autonomous split -> QA/fix -> PSD -> Cubism rigging -> verify pipeline."""
+
+    def __init__(self, on_model_ready=None):
+        self._lock = threading.Lock()
+        self.jobs: dict[str, dict] = {}
+        self.on_model_ready = on_model_ready
+
+    def run_sync(self, args: list[str], extra_env: dict | None = None) -> dict:
+        env = os.environ.copy()
+        if extra_env:
+            env.update({k: str(v) for k, v in extra_env.items() if v is not None})
+        proc = subprocess.run(
+            [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *args],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+        return {
+            'ok': proc.returncode == 0,
+            'returncode': proc.returncode,
+            'stdout': proc.stdout.strip(),
+            'stderr': proc.stderr.strip(),
+        }
+
+    def _run_subprocess_streaming(self, argv: list[str], env: dict, rec: dict) -> int:
+        proc = subprocess.Popen(
+            argv,
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            rec['logs'].append(line.rstrip('\r\n'))
+        return proc.wait()
+
+    def start_async(self, kind: str, project: str, commands: list[list[str]], extra_env: dict | None = None, auto_chain_pipeline: bool = False) -> dict:
+        job_id = f'{kind}_{int(time.time())}_{len(self.jobs) + 1}'
+        rec = {
+            'job_id': job_id,
+            'kind': kind,
+            'project': project,
+            'status': 'running',
+            'phase': kind,
+            'logs': [],
+            'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'finished_utc': None,
+            'error': None,
+        }
+        with self._lock:
+            self.jobs[job_id] = rec
+
+        def worker():
+            env = os.environ.copy()
+            if extra_env:
+                env.update({k: str(v) for k, v in extra_env.items() if v is not None})
+            try:
+                for cmd in commands:
+                    rec['logs'].append('$ psd_workflow.py ' + ' '.join(cmd))
+                    rc = self._run_subprocess_streaming(
+                        [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *cmd], env, rec
+                    )
+                    if rc != 0:
+                        rec['status'] = 'failed'
+                        rec['error'] = rec['logs'][-1] if rec['logs'] else f'exit code {rc}'
+                        return
+                if kind == 'generate':
+                    self._run_qwen_visual_qa_gate(project, rec, env, allow_auto_revise=auto_chain_pipeline)
+                if auto_chain_pipeline:
+                    st = get_project_status(project)
+                    if not st.get('waiting_user_approval'):
+                        rec['logs'].append('[AutoAgent] 正面立绘已通过视觉质检，自动移交内置 DeepSeek Agent 接管拆层、质检与完整绑定…')
+                        self._run_deepseek_autonomous_pipeline(project, rec, env)
+                        return
+                rec['status'] = 'completed'
+            except Exception as exc:
+                rec['status'] = 'failed'
+                rec['error'] = str(exc)
+                rec['logs'].append(f'ERROR: {exc}')
+            finally:
+                rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+        threading.Thread(target=worker, daemon=True).start()
+        return rec
+
+    def _run_qwen_visual_qa_gate(self, project: str, rec: dict, env: dict, allow_auto_revise: bool = False, max_auto_revisions: int = 3):
+        """After Qwen generates base_open, have multimodal deepseek-flash visually compare qwen.png
+        against qwen_reference.png. If defects exist (missing hands, elongated legs, missing socks,
+        hallucinated hat, non-frontal pose) and allow_auto_revise=True, automatically revise the
+        prompt and regenerate up to max_auto_revisions times before entering SeeThrough split!
+        """
+        _, api_key, model = _get_agent_credentials()
+        if not api_key:
+            return
+        run = _safe_project_dir(project)
+        plan_p = run / 'raw/config/plan.json'
+        if not plan_p.is_file():
+            return
+        plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+        if plan_d.get('gen_mode') == 'direct':
+            return
+        ref_img = run / 'raw/config/qwen_reference.png'
+        cw, ch = plan_d.get('generation_canvas') or [960, 1664]
+        rev_p = run / 'processed/config/review.json'
+        rev_p.parent.mkdir(parents=True, exist_ok=True)
+        revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
+        qa_history: list[dict] = list((revs.get('base_open') or {}).get('ds_qa_history') or [])
+
+        rounds = (max_auto_revisions + 1) if allow_auto_revise else 1
+        for r_idx in range(rounds):
+            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+            base_job = plan_d['jobs'][0]
+            attempt = int(base_job.get('attempt', 1))
+            gen_dir = run / 'raw/generated/base_open' / f'a{attempt:02d}'
+            gen_img = gen_dir / 'qwen.png'
+            qjson = gen_dir / 'qwen.json'
+            if not gen_img.is_file():
+                break
+            qrec = json.loads(qjson.read_text(encoding='utf-8-sig')) if qjson.is_file() else {}
+            rec['phase'] = 'qwen_qa'
+            rec['logs'].append(f'[DeepSeek Vision QA] 正在对照参考图目视复核立绘 a{attempt:02d}/qwen.png (model={model})…')
+            qa = review_qwen_image_with_ds(
+                ref_image=ref_img if ref_img.is_file() else None,
+                gen_image=gen_img,
+                current_prompt=base_job.get('prompt', ''),
+                canvas=(int(cw), int(ch)),
+            )
+            if not qa.get('ok'):
+                rec['logs'].append(f'[DeepSeek Vision QA] 视觉复核调用异常（跳过自动返工）: {qa.get("error")}')
+                break
+
+            qa_entry = {
+                'attempt': attempt,
+                'sha256': qrec.get('output_sha256'),
+                'passed': qa['passed'],
+                'head_level': qa.get('head_level', True),
+                'hands_visible': qa['hands_visible'],
+                'proportions_ok': qa['proportions_ok'],
+                'pose_frontal': qa['pose_frontal'],
+                'outfit_faithful': qa['outfit_faithful'],
+                'no_artifacts': qa['no_artifacts'],
+                'issues': qa['issues'],
+                'zoom_sheet': qa.get('zoom_sheet'),
+                'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            }
+            qa_history.append(qa_entry)
+            rec['logs'].append(
+                f"[DeepSeek Vision QA] a{attempt:02d} 判定: passed={qa['passed']} | "
+                f"head_level={qa.get('head_level')} hands={qa['hands_visible']} proportions={qa['proportions_ok']} "
+                f"pose={qa['pose_frontal']} outfit={qa['outfit_faithful']} | "
+                f"issues={qa['issues'] or '无'}"
+            )
+            revs['base_open'] = {
+                **(revs.get('base_open') or {}),
+                'status': 'accept' if qa['passed'] else ('accept' if (r_idx == rounds - 1 and allow_auto_revise) else 'reject'),
+                'attempt': attempt,
+                'image': str(gen_img.resolve()),
+                'sha256': qrec.get('output_sha256'),
+                'source': f'deepseek-vision-qa:{model}',
+                'notes': 'DeepSeek 视觉复核通过' if qa['passed'] else ('自动返工上限后择优继续：' + '；'.join(qa['issues']) if (r_idx == rounds - 1 and allow_auto_revise) else '；'.join(qa['issues'])),
+                'ds_visual_review': qa_entry,
+                'ds_qa_history': qa_history,
+                'reviewed_utc': qa_entry['reviewed_utc'],
+            }
+            rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+            if qa['passed'] or not allow_auto_revise:
+                break
+            if r_idx >= rounds - 1:
+                # Multiple attempts generated without an outright pass: let DS visually compare ALL attempts side-by-side and select the best one!
+                cand_list = []
+                for adir in sorted((run / 'raw/generated/base_open').glob('a*')):
+                    if adir.name[1:].isdigit() and (adir / 'qwen.png').is_file():
+                        cand_list.append((int(adir.name[1:]), adir / 'qwen.png'))
+                if len(cand_list) > 1:
+                    rec['logs'].append(f'[DeepSeek Vision QA] 已达自动返工轮次，将 {[f"a{a:02d}" for a, _ in cand_list]} 并排交给 {model} 择优评选…')
+                    pick = select_best_qwen_attempt_with_ds(ref_img if ref_img.is_file() else None, cand_list)
+                    best_att = int(pick.get('best_attempt') or attempt)
+                    rec['logs'].append(f'[DeepSeek Vision QA] 最终择优结果: a{best_att:02d} ({pick.get("reason") or "综合最优"})')
+                    if best_att != attempt:
+                        plan_d['jobs'][0]['attempt'] = best_att
+                        plan_p.write_text(json.dumps(plan_d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                    best_dir = run / 'raw/generated/base_open' / f'a{best_att:02d}'
+                    best_qjson = best_dir / 'qwen.json'
+                    best_qrec = json.loads(best_qjson.read_text(encoding='utf-8-sig')) if best_qjson.is_file() else {}
+                    revs['base_open'].update({
+                        'status': 'accept',
+                        'attempt': best_att,
+                        'image': str((best_dir / 'qwen.png').resolve()),
+                        'sha256': best_qrec.get('output_sha256'),
+                        'notes': f'DeepSeek 并排择优选定 a{best_att:02d}：{pick.get("reason") or "综合最优"}',
+                        'best_attempt_selection': pick,
+                    })
+                    rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                break
+
+            # Automatically revise prompt & regenerate next attempt via HF ZeroGPU / active backend!
+            issue_notes = '；'.join(qa['issues']) or '修正手部可见性、正常头身比与服饰还原'
+            rec['logs'].append(f'[DeepSeek Vision QA] a{attempt:02d} 未达标（{issue_notes}），自动调用 revise-image 并重画 a{attempt + 1:02d}…')
+            rc_rev = self._run_subprocess_streaming(
+                [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'revise-image', '--run', str(run), '--notes', issue_notes],
+                env,
+                rec,
+            )
+            if rc_rev != 0:
+                rec['logs'].append(f'[DeepSeek Vision QA] revise-image 失败 (rc={rc_rev})，保留当前立绘继续')
+                break
+            if qa.get('revised_prompt'):
+                plan_d2 = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                plan_d2['jobs'][0]['prompt'] = qa['revised_prompt']
+                plan_d2['prompt_source'] = f'deepseek-vision-revise:{model}:a{attempt + 1:02d}'
+                plan_p.write_text(json.dumps(plan_d2, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                (run / 'raw/config/base_open_prompt.txt').write_text(qa['revised_prompt'], encoding='utf-8')
+                rec['logs'].append(f'[DeepSeek Vision QA] 已写入 DS 修订提示词 ({len(qa["revised_prompt"])} 字)，启动重新生图…')
+            rec['phase'] = 'generate'
+            rc_gen = self._run_subprocess_streaming(
+                [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'generate', '--run', str(run), '--stage', 'base'],
+                env,
+                rec,
+            )
+            if rc_gen != 0:
+                rec['logs'].append(f'[DeepSeek Vision QA] 重新生图失败 (rc={rc_gen})')
+                raise RuntimeError(f'Auto-revision generation failed with exit code {rc_gen}')
+
+    def _run_deepseek_autonomous_pipeline(self, project: str, rec: dict, env: dict):
+        import auto_rig_pipeline as arp
+
+        run = _safe_project_dir(project)
+        rec['kind'] = 'autopipe'
+        rec['steps'] = [
+            {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'pending'},
+            {'id': 'qa', 'label': 'DeepSeek 质检与修复决策', 'status': 'pending'},
+            {'id': 'psd', 'label': '封装 PSD 与材料表', 'status': 'pending'},
+            {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'pending'},
+            {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'pending'},
+        ]
+
+        def set_step(sid: str, status: str):
+            for s in rec['steps']:
+                if s['id'] == sid:
+                    s['status'] = status
+
+        def log(msg: str):
+            rec['logs'].append(msg)
+
+        api_base, api_key, model = _get_agent_credentials()
+        if not api_key:
+            rec['status'] = 'failed'
+            rec['error'] = '未配置 LIVE2D_AGENT_API_KEY：请先在左侧「0. 环境配置 (.env)」填写 DeepSeek API Key 并保存后重试。'
+            log('[DeepSeek Agent] ' + rec['error'])
+            return
+
+        st = get_project_status(project)
+        attempt = int(st.get('current_attempt', 1))
+        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
+        use_hf = hf_mode in ('zerogpu', 'gradio', 'hf', 'hf-space')
+        log(f'[DeepSeek Agent] 启动全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, hf_remote={use_hf})')
+
+        messages: list[dict] = [
+            {'role': 'system', 'content': AGENT_SYSTEM_PROMPT},
+            {
+                'role': 'user',
+                'content': (
+                    f"项目名称：{project}，当前立绘版本：a{attempt:02d}，后端：{'HF ZeroGPU' if use_hf else '本机 GPU'}，"
+                    f"是否已拆层：{bool(st.get('split_completed'))}。\n"
+                    f"请自主调用工具完成拆层、质检与修复（露头皮/头饰补拆）、封装 PSD、Cubism 原生完整绑定、官方 SDK 校验并载入预览。"
+                ),
+            },
+        ]
+        trace: list[dict] = []
+        finished_preview = False
+
+        for turn in range(1, 18):
+            log(f'[DeepSeek Agent] Turn {turn}: 请求 {model} 决策…')
+            resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model)
+            choice = (resp.get('choices') or [{}])[0]
+            msg = choice.get('message') or {}
+            content = (msg.get('content') or '').strip()
+            tool_calls = msg.get('tool_calls') or []
+            if content:
+                log(f'[DeepSeek] {content}')
+            messages.append(msg)
+            trace.append({'turn': turn, 'assistant': content, 'tool_calls': tool_calls})
+
+            if not tool_calls:
+                if finished_preview:
+                    rec['status'] = 'completed'
+                else:
+                    rec['status'] = 'failed'
+                    rec['error'] = content or 'DeepSeek Agent 提前结束但未完成预览载入'
+                break
+
+            pending_visuals: list[tuple[str, Path]] = []
+            for tc in tool_calls:
+                fn_name = (tc.get('function') or {}).get('name', '')
+                raw_args = (tc.get('function') or {}).get('arguments') or '{}'
+                try:
+                    fn_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                except Exception:
+                    fn_args = {}
+                log(f'[DeepSeek -> Tool] {fn_name}({json.dumps(fn_args, ensure_ascii=False)})')
+
+                try:
+                    if fn_name == 'run_seethrough_split':
+                        rec['phase'] = 'split'
+                        set_step('split', 'running')
+                        # In beginner default mode (require_user_approval=False), record review acceptance
+                        # automatically for the generated qwen.png so psd_workflow.py split gate passes cleanly.
+                        plan_p = run / 'raw/config/plan.json'
+                        plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                        if not plan_d.get('require_user_approval', False):
+                            qjson = run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.json'
+                            if qjson.is_file():
+                                qrec = json.loads(qjson.read_text(encoding='utf-8-sig'))
+                                rev_p = run / 'processed/config/review.json'
+                                rev_p.parent.mkdir(parents=True, exist_ok=True)
+                                revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
+                                cur_r = revs.get('base_open') or {}
+                                if cur_r.get('status') != 'accept' or cur_r.get('sha256') != qrec.get('output_sha256'):
+                                    revs['base_open'] = {
+                                        'status': 'accept',
+                                        'attempt': attempt,
+                                        'image': str((run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.png').resolve()),
+                                        'sha256': qrec.get('output_sha256'),
+                                        'source': 'web_studio_default_mode',
+                                        'notes': '小白默认单图直通模式自动放行进入 SeeThrough 拆层',
+                                        'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                                    }
+                                    rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                        if not use_hf:
+                            _free_local_comfy_vram(log)
+                        rc = self._run_subprocess_streaming(
+                            [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'split', '--run', str(run)],
+                            env,
+                            rec,
+                        )
+                        if rc == 0:
+                            set_step('split', 'done')
+                            tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True}
+                        else:
+                            set_step('split', 'failed')
+                            tool_res = {'ok': False, 'error': rec['logs'][-1] if rec['logs'] else f'split exit {rc}'}
+
+                    elif fn_name == 'inspect_split_layers':
+                        rec['phase'] = 'qa'
+                        set_step('split', 'done')
+                        set_step('qa', 'running')
+                        tool_res = arp.inspect_split_layers(run, attempt)
+                        if tool_res.get('qa_sheet') and Path(tool_res['qa_sheet']).is_file():
+                            pending_visuals.append(('拆层视觉对照图（请亲眼检查 qwen、face、前后发、headwear 与裙子）', Path(tool_res['qa_sheet'])))
+
+                    elif fn_name == 'run_fix_face_scalp':
+                        rec['phase'] = 'qa'
+                        set_step('qa', 'running')
+                        tool_res = arp.run_fix_face_scalp(run, attempt, log_fn=log)
+
+                    elif fn_name == 'run_refine_head_hat':
+                        rec['phase'] = 'qa'
+                        set_step('qa', 'running')
+                        if not use_hf:
+                            _free_local_comfy_vram(log)
+                        tool_res = arp.run_refine_head_hat(
+                            run,
+                            attempt,
+                            crop_xyxy=fn_args.get('crop_xyxy') or [0, 0, 960, 640],
+                            headwear_prompt=fn_args.get('headwear_prompt') or 'headwear',
+                            split_lining=bool(fn_args.get('split_lining', False)),
+                            backend='hf' if use_hf else 'local',
+                            log_fn=log,
+                        )
+
+                    elif fn_name == 'build_psd_and_materials':
+                        rec['phase'] = 'psd'
+                        set_step('qa', 'done')
+                        set_step('psd', 'running')
+                        tool_res = arp.build_psd_and_materials(
+                            run,
+                            attempt,
+                            hair_layout=fn_args.get('hair_layout', 'rear_curtain'),
+                            neckwear_kind=fn_args.get('neckwear_kind', 'none'),
+                            use_trimmed_face=bool(fn_args.get('use_trimmed_face', True)),
+                            use_refined_headwear=bool(fn_args.get('use_refined_headwear', False)),
+                            split_hat_lining=bool(fn_args.get('split_hat_lining', False)),
+                            observation=fn_args.get('observation', ''),
+                            log_fn=log,
+                        )
+                        if tool_res.get('ok'):
+                            set_step('psd', 'done')
+                        else:
+                            set_step('psd', 'failed')
+
+                    elif fn_name == 'run_cubism_native_rigging':
+                        rec['phase'] = 'rig'
+                        set_step('rig', 'running')
+                        mat_p = Path(fn_args['materials_path'])
+                        tool_res = arp.run_cubism_native_rigging(
+                            run,
+                            mat_p,
+                            mouth_kind=fn_args.get('mouth_kind', 'normal'),
+                            motion_level=int(fn_args.get('motion_level', 10)),
+                            log_fn=log,
+                        )
+                        if tool_res.get('ok'):
+                            set_step('rig', 'done')
+                        else:
+                            set_step('rig', 'failed')
+
+                    elif fn_name == 'verify_runtime_sdk':
+                        rec['phase'] = 'verify'
+                        set_step('verify', 'running')
+                        m3 = Path(fn_args['model3_path'])
+                        tool_res = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
+                        if tool_res.get('verify_sheet') and Path(tool_res['verify_sheet']).is_file():
+                            pending_visuals.append(('官方 Cubism WebGL2 SDK 8 姿态实拍图（请亲眼验收转头、眨眼、张嘴与头饰/头发）', Path(tool_res['verify_sheet'])))
+
+                    elif fn_name == 'finish_and_load_preview':
+                        m3 = Path(fn_args['model3_path']).resolve()
+                        if not m3.is_file():
+                            tool_res = {'ok': False, 'error': f'model3 not found: {m3}'}
+                        else:
+                            if self.on_model_ready:
+                                self.on_model_ready(m3)
+                            set_step('verify', 'done')
+                            finished_preview = True
+                            rec['model3'] = str(m3)
+                            rec['summary'] = fn_args.get('summary', '')
+                            log(f'[DeepSeek Agent] 已自动载入预览模型: {m3.name}')
+                            tool_res = {'ok': True, 'loaded_in_preview': str(m3)}
+                    else:
+                        tool_res = {'ok': False, 'error': f'Unknown tool: {fn_name}'}
+                except Exception as exc:
+                    tool_res = {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+                    log(f'[Tool Error] {fn_name}: {tool_res["error"]}')
+
+                res_str = json.dumps(tool_res, ensure_ascii=False)
+                if len(res_str) > 6000:
+                    res_str = res_str[:6000] + '...(truncated)'
+                messages.append({
+                    'role': 'tool',
+                    'tool_call_id': tc['id'],
+                    'name': fn_name,
+                    'content': res_str,
+                })
+                trace.append({'turn': turn, 'tool': fn_name, 'result': tool_res})
+
+            # Feed visual contact sheets directly to multimodal deepseek-flash right after tool responses!
+            if pending_visuals and not finished_preview:
+                v_content: list[dict] = []
+                for caption, vpath in pending_visuals:
+                    v_content.append({'type': 'text', 'text': caption})
+                    v_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(vpath, max_side=896)}})
+                    log(f'[DeepSeek Vision] 已将实拍图发送给 {model} 视觉复核: {vpath.name}')
+                messages.append({'role': 'user', 'content': v_content})
+
+            # Persist trace after every turn
+            trace_path = run / 'processed/config/ds_agent_trace.json'
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+            if finished_preview:
+                rec['status'] = 'completed'
+                break
+
+        if rec['status'] == 'running':
+            rec['status'] = 'completed' if finished_preview else 'failed'
+            if not finished_preview:
+                rec['error'] = 'DeepSeek Agent 达到最大轮次仍未完成最终预览载入'
+
+    def start_autonomous_pipeline(self, project: str, extra_env: dict | None = None) -> dict:
+        """Triggered automatically right after user approves the generated image (or manually from Studio)."""
+        job_id = f'autopipe_{int(time.time())}_{len(self.jobs) + 1}'
+        rec = {
+            'job_id': job_id,
+            'kind': 'autopipe',
+            'project': project,
+            'status': 'running',
+            'phase': 'split',
+            'steps': [
+                {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'pending'},
+                {'id': 'qa', 'label': 'DeepSeek 质检与修复决策', 'status': 'pending'},
+                {'id': 'psd', 'label': '封装 PSD 与材料表', 'status': 'pending'},
+                {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'pending'},
+                {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'pending'},
+            ],
+            'logs': [],
+            'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'finished_utc': None,
+            'error': None,
+        }
+        with self._lock:
+            self.jobs[job_id] = rec
+
+        def worker():
+            env = os.environ.copy()
+            if extra_env:
+                env.update({k: str(v) for k, v in extra_env.items() if v is not None})
+            try:
+                self._run_deepseek_autonomous_pipeline(project, rec, env)
+            except Exception as exc:
+                rec['status'] = 'failed'
+                rec['error'] = str(exc)
+                rec['logs'].append(f'ERROR: {exc}')
+            finally:
+                rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+        threading.Thread(target=worker, daemon=True).start()
+        return rec
+
+    def get(self, job_id: str) -> dict | None:
+        with self._lock:
+            j = self.jobs.get(job_id)
+            if not j:
+                return None
+            out = dict(j)
+            out['logs'] = list(j['logs'][-200:])
+            return out

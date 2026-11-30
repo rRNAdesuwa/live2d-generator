@@ -588,6 +588,22 @@ def bind_hair_turn(
             "tight_rect": back_rect, "parent_to_canvas_fit_err": round(back_fit, 4),
             "keys": back_stats,
         }
+        # If Native_hair_locks (lower shoulder locks) exists, unify it into the exact same NativeBackHairTurn
+        # deformer so upper back hair and lower shoulder locks share one continuous deformation field (zero seam tear).
+        locks_id = find_mesh(doc, None, ["Native_hair_locks", "hair_locks"])
+        if locks_id and locks_id != back_id:
+            try:
+                back_src_el = doc.source(back_id)
+                back_f0 = doc.forms(back_src_el)[0][1]
+                back_map, _ = affine(points(doc, back_src_el), points(doc, back_f0), 1e-4)
+                locks_el = doc.source(locks_id)
+                locks_local = transform(points(doc, locks_el), back_map)
+                doc.set_ref(doc.named(locks_el, "targetDeformerGuid", "CDeformerGuid"), doc.source_guid(doc.source(back_warp)))
+                lf0 = doc.forms(locks_el)[0][1]
+                next(n for n in lf0.iter() if n.get("xs.n") == "positions").text = " ".join(f"{v:.6f}" for v in locks_local.reshape(-1))
+                back_info["unified_hair_locks"] = locks_id
+            except Exception as exc:
+                back_info["unified_hair_locks_skipped"] = str(exc)
 
     authored = output_dir / "HairTurn_Authored.cmo3"
     doc.write_new(authored)

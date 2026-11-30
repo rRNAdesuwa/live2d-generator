@@ -39,7 +39,7 @@ def preflight():
     needed=[]
     if routes['seethrough']=='local':
         needed += [ROOT/'.local/see-through-env/Scripts/python.exe',ROOT/'vendor/see-through/inference/scripts/inference_psd.py',ROOT/'models/see-through/layerdiff',ROOT/'models/see-through/depth']
-    if routes['qwen']=='local':
+    if routes['qwen']=='local' and not os.getenv('LIVE2D_GEN_PROVIDER','').strip() and not os.getenv('LIVE2D_GEN_CONFIG','').strip():
         needed += [ROOT/'.local/comfy-qwen21-env/Scripts/python.exe',ROOT/'vendor/ComfyUI_qwen21_restored/main.py']
         needed += [ROOT/'models'/folder/name for folder,name in [('diffusion_models',MODELS['unet']),('text_encoders',MODELS['clip']),('vae',MODELS['vae'])]]
     missing=[str(p) for p in needed if not p.exists()]
@@ -232,51 +232,178 @@ def generation_jobs(policy, common, grid, states):
         jobs.extend(direction_jobs(policy, common, grid))
     return jobs
 
-def new_run(source, grid=None, project=None, *, route=NATIVE_FRONT, states=None):
+def parse_canvas_arg(spec):
+    if not spec:
+        return [960, 1664]
+    m = re.fullmatch(r'(\d+)\s*[xX×,]\s*(\d+)', str(spec).strip())
+    if not m:
+        raise ValueError('Canvas must look like 960x1664')
+    w, h = _m32(int(m.group(1))), _m32(int(m.group(2)))
+    return [w, h]
+
+
+def new_run(
+    source=None,
+    grid=None,
+    project=None,
+    *,
+    route=NATIVE_FRONT,
+    states=None,
+    gen_mode='default',
+    provider=None,
+    provider_config=None,
+    design_prompt=None,
+    design_prompt_file=None,
+    canvas_spec=None,
+    max_attempts=0,
+    require_user_approval=None,
+):
     from PIL import Image, ImageOps
-    policy=generation_policy(ROOT); h=policy['freeze']['bundle_sha256']; source=Path(source).resolve()
+    from custom_image_gen import load_provider_spec
+
+    policy = generation_policy(ROOT)
+    h = policy['freeze']['bundle_sha256']
     grid = route_grid(route, grid)
-    if not source.is_file(): raise ValueError('Input image missing')
-    name=project or time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'_'+uuid.uuid4().hex[:8]
-    run=project_path(name); require_uninitialized(run)
-    config=run/'raw/config'; reviews=review_dir(run)
-    canvas_size,canvas_evidence=estimate_canvas(source)
-    width,height=canvas_size
-    original=ImageOps.exif_transpose(Image.open(source)).convert('RGBA')
-    ref=original.crop(tuple(canvas_evidence['front_view_bbox_px']))
-    ref.thumbnail((int(width*0.92),int(height*0.92)),Image.Resampling.LANCZOS)
-    canvas=Image.new('RGBA',(width,height),'white'); canvas.alpha_composite(ref,((width-ref.width)//2,(height-ref.height)//2))
-    buffer = BytesIO()
-    canvas.convert('RGB').save(buffer, format='PNG')
-    reference = buffer.getvalue()
-    size_text=resolution_prompt(width,height)
-    common=policy['common']+motion_prompt(policy['motion'])+size_text
+
+    if gen_mode not in ('default', 'img2img', 'text2img', 'direct'):
+        raise ValueError('Unknown --gen-mode: ' + str(gen_mode))
+
+    provider_spec = load_provider_spec(
+        'direct' if gen_mode == 'direct' else provider,
+        Path(provider_config) if provider_config else None,
+    )
+    if gen_mode == 'text2img' and provider_spec.get('type') == 'qwen-default':
+        raise ValueError(
+            'text2img (自行设计) requires selecting a custom text2img provider via --provider / --provider-config '
+            '(e.g. hf-gradio, hf-inference, local-diffusers, comfyui, openai-compat, custom-cmd). '
+            'For beginner single-image default, pass --input <image> with --gen-mode default.'
+        )
+
+    custom_design = ''
+    if design_prompt_file:
+        custom_design = Path(design_prompt_file).read_text(encoding='utf-8-sig').strip()
+    elif design_prompt:
+        custom_design = str(design_prompt).strip()
+
+    if gen_mode in ('default', 'img2img', 'direct'):
+        if not source:
+            raise ValueError(f'--gen-mode {gen_mode} requires --input <image>')
+        source = Path(source).resolve()
+        if not source.is_file():
+            raise ValueError('Input image missing: ' + str(source))
+    else:
+        source = Path(source).resolve() if source else None
+        if not custom_design:
+            raise ValueError('--gen-mode text2img requires --design-prompt or --design-prompt-file')
+
+    name = project or time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '_' + uuid.uuid4().hex[:8]
+    run = project_path(name)
+    require_uninitialized(run)
+    config = run / 'raw/config'
+    reviews = review_dir(run)
+
+    reference = None
+    reference_sha = None
+    if gen_mode == 'text2img':
+        canvas_size = parse_canvas_arg(canvas_spec)
+        width, height = canvas_size
+        canvas_evidence = {'mode': 'text2img_user_canvas', 'canvas': canvas_size}
+        ref_source_meta = {'kind': 'none_text2img', 'note': 'Self-designed character from prompt without reference image.'}
+    elif gen_mode == 'direct':
+        original = ImageOps.exif_transpose(Image.open(source)).convert('RGBA')
+        canvas_size = list(original.size)
+        width, height = canvas_size
+        canvas_evidence = {'mode': 'direct_frontal_import', 'input_size': canvas_size, 'canvas': canvas_size}
+        buf = BytesIO()
+        original.save(buf, format='PNG')
+        reference = buf.getvalue()
+        reference_sha = hashlib.sha256(reference).hexdigest()
+        ref_source_meta = {'kind': 'direct_frontal_artwork', 'input': str(source), 'note': 'User-provided frontal artwork; generation bypassed.'}
+    else:
+        if canvas_spec:
+            canvas_size = parse_canvas_arg(canvas_spec)
+            _, canvas_evidence = estimate_canvas(source)
+            canvas_evidence['override_canvas'] = canvas_size
+        else:
+            canvas_size, canvas_evidence = estimate_canvas(source)
+        width, height = canvas_size
+        original = ImageOps.exif_transpose(Image.open(source)).convert('RGBA')
+        ref = original.crop(tuple(canvas_evidence['front_view_bbox_px']))
+        ref.thumbnail((int(width * 0.92), int(height * 0.92)), Image.Resampling.LANCZOS)
+        canvas = Image.new('RGBA', (width, height), 'white')
+        canvas.alpha_composite(ref, ((width - ref.width) // 2, (height - ref.height) // 2))
+        buffer = BytesIO()
+        canvas.convert('RGB').save(buffer, format='PNG')
+        reference = buffer.getvalue()
+        reference_sha = hashlib.sha256(reference).hexdigest()
+        ref_source_meta = {
+            'kind': 'detected_front_view_crop',
+            'input_crop_box': canvas_evidence['front_view_bbox_px'],
+            'note': 'Condition on the detected front view to avoid copying a multi-view sheet layout.',
+        }
+
+    size_text = resolution_prompt(width, height)
+    common = policy['common'] + motion_prompt(policy['motion']) + size_text
+    if custom_design:
+        common = f'角色自定义设计要求：{custom_design}\n' + common
     jobs = generation_jobs(policy, common, grid, states)
+    is_custom_gen = (gen_mode != 'default') or ((provider_spec.get('type') or 'qwen-default').strip().lower() != 'qwen-default')
+    gate_user_approval = bool(is_custom_gen) if require_user_approval is None else bool(require_user_approval)
     plan = {
-        'schema': 'psd-project-run/2', 'run_id': run.name, 'route': route, 'grid': grid,
-        'input': str(source), 'input_sha256': sha(source), 'reference_sha256': hashlib.sha256(reference).hexdigest(),
-        'frozen_sha256': h, 'frozen_docs': policy['freeze']['files'],
-        'prompt_source': 'LAYER.md marked blocks + MOTION_POLICY + selected states + input-estimated resolution',
-        'motion_policy': policy['motion'], 'generation_canvas': canvas_size, 'canvas_evidence': canvas_evidence,
-        'resolution_prompt': size_text, 'reference_source': {
-            'kind': 'detected_front_view_crop', 'input_crop_box': canvas_evidence['front_view_bbox_px'],
-            'note': 'Condition on the detected front view to avoid copying a multi-view sheet layout.'},
-        'qwen_steps': 28, 'seed': 42, 'st_resolution': 1280, 'st_steps': 30, 'jobs': jobs, 'user_acceptance': False,
+        'schema': 'psd-project-run/2',
+        'run_id': run.name,
+        'route': route,
+        'grid': grid,
+        'gen_mode': gen_mode,
+        'provider': provider_spec,
+        'require_user_approval': gate_user_approval,
+        'max_attempts': int(max_attempts or 0),
+        'input': str(source) if source else None,
+        'input_sha256': sha(source) if source else None,
+        'reference_sha256': reference_sha,
+        'frozen_sha256': h,
+        'frozen_docs': policy['freeze']['files'],
+        'prompt_source': 'LAYER.md marked blocks + MOTION_POLICY + selected states + custom design/provider',
+        'motion_policy': policy['motion'],
+        'generation_canvas': canvas_size,
+        'canvas_evidence': canvas_evidence,
+        'resolution_prompt': size_text,
+        'reference_source': ref_source_meta,
+        'qwen_steps': int(provider_spec.get('steps', 28)),
+        'seed': int(provider_spec.get('seed', 42)),
+        'st_resolution': 1280,
+        'st_steps': 30,
+        'jobs': jobs,
+        'user_acceptance': False,
     }
     plan['tool_sha256'] = tool_hashes(route)
-    if route==NATIVE_FRONT:
-        plan['rigging_handoff_schema']='front-rigging-handoff/1'
-    create_launchers(run,route)
-    (config/'qwen_reference.png').write_bytes(reference)
-    write(config/'plan.json',plan); write(config/'motion_policy.json',policy['motion']); write(config/'freeze_snapshot.json',policy['freeze'])
-    write(run/'raw/splited/config/split_config.json',{'resolution':1280,'steps':30,'seed':42,'source_commit':'df019de5129d6c4b406587a14c3501669441a783','input_source':'raw/generated/<variant>/aNN/qwen.png'})
-    write(reviews/'review.json',{}); write(reviews/'parts_review.json',{}); write(reviews/'mapping.json',{'variants':{}})
-    for item in jobs: (config/(item['id']+'_prompt.txt')).write_text(item['prompt'],encoding='utf-8')
-    print(json.dumps({'run':str(run),'route':route,'generation_canvas':canvas_size,
-                      'direction_count':sum(j['kind']=='pose' for j in jobs),
-                      'expression_count':sum(j['kind']=='expression' for j in jobs),
-                      'special_job_count':sum(j['kind'] in ('special_eye','special_hand') for j in jobs),
-                      'qwen_images_total':len(jobs),'inference_started':False},ensure_ascii=False))
+    if route == NATIVE_FRONT:
+        plan['rigging_handoff_schema'] = 'front-rigging-handoff/1'
+    create_launchers(run, route)
+    if reference is not None:
+        (config / 'qwen_reference.png').write_bytes(reference)
+    write(config / 'plan.json', plan)
+    write(config / 'motion_policy.json', policy['motion'])
+    write(config / 'freeze_snapshot.json', policy['freeze'])
+    write(run / 'raw/splited/config/split_config.json', {'resolution': 1280, 'steps': 30, 'seed': 42, 'source_commit': 'df019de5129d6c4b406587a14c3501669441a783', 'input_source': 'raw/generated/<variant>/aNN/qwen.png'})
+    write(reviews / 'review.json', {})
+    write(reviews / 'parts_review.json', {})
+    write(reviews / 'mapping.json', {'variants': {}})
+    for item in jobs:
+        (config / (item['id'] + '_prompt.txt')).write_text(item['prompt'], encoding='utf-8')
+    print(json.dumps({
+        'run': str(run),
+        'route': route,
+        'gen_mode': gen_mode,
+        'provider': provider_spec.get('name', provider_spec.get('type')),
+        'require_user_approval': gate_user_approval,
+        'generation_canvas': canvas_size,
+        'direction_count': sum(j['kind'] == 'pose' for j in jobs),
+        'expression_count': sum(j['kind'] == 'expression' for j in jobs),
+        'special_job_count': sum(j['kind'] in ('special_eye', 'special_hand') for j in jobs),
+        'images_total': len(jobs),
+        'inference_started': False,
+    }, ensure_ascii=False))
     return run
 def graph(reference,prompt,steps,seed,prefix):
     return {'1':{'class_type':'UNETLoader','inputs':{'unet_name':MODELS['unet'],'weight_dtype':'default'}},'2':{'class_type':'QwenImage21Cache','inputs':{'model':['1',0],'device':'auto','dtype':'int8'}},'3':{'class_type':'CLIPLoader','inputs':{'clip_name':MODELS['clip'],'type':'qwen_image'}},'4':{'class_type':'VAELoader','inputs':{'vae_name':MODELS['vae']}},'5':{'class_type':'LoadImage','inputs':{'image':reference}},'10':{'class_type':'JoinImageWithAlpha','inputs':{'image':['5',0],'alpha':['5',1]}},'6':{'class_type':'TextEncodeQwenImage21','inputs':{'clip':['3',0],'prompt':prompt,'negative_prompt':'','vae':['4',0],'resolution':0,'images.image_1':['10',0]}},'7':{'class_type':'KSampler','inputs':{'model':['2',0],'seed':seed,'steps':steps,'cfg':1.0,'sampler_name':'euler','scheduler':'simple','positive':['6',0],'negative':['6',1],'latent_image':['6',2],'denoise':1.0}},'8':{'class_type':'VAEDecode','inputs':{'samples':['7',0],'vae':['4',0]}},'9':{'class_type':'SaveImage','inputs':{'images':['8',0],'filename_prefix':prefix}}}
@@ -288,26 +415,178 @@ def completed_qwen(run,item):
     d=job_dir(run,item); rec=read(d/'qwen.json')
     if rec.get('status')!='completed' or sha(d/'qwen.png')!=rec['output_sha256']: raise ValueError(item['id']+': Qwen not completed or changed')
     return d,rec
-def approved(run,item):
+def approved(run,item,plan=None):
     d,rec=completed_qwen(run,item); review=read(review_dir(run)/'review.json').get(item['id'],{})
-    if review.get('status')!='accept' or review.get('sha256')!=rec['output_sha256'] or not review.get('notes'): raise ValueError(item['id']+': DS visual review missing, rejected or stale')
+    if plan is None:
+        plan = read(run/'raw/config/plan.json')
+    if plan.get('require_user_approval'):
+        if (review.get('status')!='accept' or review.get('user_approved') is not True
+                or review.get('user_approved_sha256')!=rec['output_sha256']
+                or review.get('sha256')!=rec['output_sha256'] or not review.get('notes')):
+            raise ValueError(
+                f"{item['id']}: 自定义模式已拦截拆分，请先查看生成图 {d/'qwen.png'} 并等待用户确认。"
+                f" 满意放行请执行: psd_workflow.py approve-image --run \"{run}\" --variant {item['id']} --notes \"用户确认通过\"；"
+                f" 需继续修图请执行: psd_workflow.py revise-image --run \"{run}\" --variant {item['id']} --notes \"<修改意见>\" --prefix \"<补充提示词>\""
+            )
+    elif review.get('status')!='accept' or review.get('sha256')!=rec['output_sha256'] or not review.get('notes'):
+        raise ValueError(item['id']+': DS visual review missing, rejected or stale')
     return d,rec
+
+
+def approve_image(runpath, variant='base_open', notes='用户确认通过，放行进入拆层'):
+    run, plan = load_run(runpath)
+    item = next((j for j in plan['jobs'] if j['id'] == variant), None)
+    if item is None:
+        raise ValueError(f'Unknown variant: {variant}')
+    d, rec = completed_qwen(run, item)
+    rpath = review_dir(run) / 'review.json'
+    reviews = read(rpath) if rpath.is_file() else {}
+    now_utc = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    entry = dict(reviews.get(variant, {}))
+    entry.update({
+        'status': 'accept',
+        'attempt': item['attempt'],
+        'image': str(d / 'qwen.png'),
+        'sha256': rec['output_sha256'],
+        'user_approved': True,
+        'user_approved_sha256': rec['output_sha256'],
+        'user_approved_utc': now_utc,
+        'notes': notes or '用户确认通过，放行进入拆层',
+    })
+    reviews[variant] = entry
+    write(rpath, reviews)
+    print(json.dumps({
+        'status': 'user_approved_for_split',
+        'run': str(run),
+        'variant': variant,
+        'attempt': item['attempt'],
+        'image': str(d / 'qwen.png'),
+        'sha256': rec['output_sha256'],
+        'next': f'psd_workflow.py split --run "{run}"',
+    }, ensure_ascii=False))
+    return entry
+
+
+def revise_image(runpath, variant='base_open', notes='', *, prefix='', append='', prompt=None, seed=None, new_input=None):
+    from copy import deepcopy
+    from PIL import Image, ImageOps
+
+    run, plan = load_run(runpath)
+    if not (notes or '').strip():
+        raise ValueError('revise-image requires --notes explaining what to refine')
+    item_idx = next((idx for idx, j in enumerate(plan['jobs']) if j['id'] == variant), None)
+    if item_idx is None:
+        raise ValueError(f'Unknown variant: {variant}')
+    old_item = plan['jobs'][item_idx]
+    old_dir = job_dir(run, old_item)
+    old_png = old_dir / 'qwen.png'
+    old_sha = sha(old_png) if old_png.is_file() else None
+
+    rpath = review_dir(run) / 'review.json'
+    reviews = read(rpath) if rpath.is_file() else {}
+    history_rejects = list(reviews.get(variant, {}).get('rejected_attempts', []))
+    if old_sha:
+        history_rejects.append({
+            'attempt': old_item['attempt'],
+            'image': str(old_png),
+            'sha256': old_sha,
+            'notes': notes.strip(),
+            'rejected_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        })
+    reviews[variant] = {
+        'status': 'reject',
+        'attempt': old_item['attempt'],
+        'image': str(old_png) if old_png.is_file() else None,
+        'sha256': old_sha,
+        'user_approved': False,
+        'user_approved_sha256': None,
+        'notes': notes.strip(),
+        'rejected_attempts': history_rejects,
+    }
+    write(rpath, reviews)
+
+    plan_path = run / 'raw/config/plan.json'
+    old_plan_sha = sha(plan_path)
+    rev_dir = run / 'raw/config/plan_revisions' / f"{old_plan_sha[:12]}_a{old_item['attempt']:02d}"
+    rev_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(plan_path, rev_dir / 'plan.json')
+    ref_path = run / 'raw/config/qwen_reference.png'
+    if ref_path.is_file():
+        shutil.copyfile(ref_path, rev_dir / 'qwen_reference.png')
+
+    draft = deepcopy(plan)
+    job = draft['jobs'][item_idx]
+    if (old_dir / 'qwen.json').exists() or old_png.is_file():
+        job['attempt'] += 1
+        limit = _max_attempts_limit(draft)
+        if limit > 0 and job['attempt'] > limit:
+            raise ValueError(f'Generation attempt limit reached (max_attempts={limit}).')
+    base_prompt = prompt if prompt is not None else job['prompt']
+    job['prompt'] = (prefix or '') + base_prompt + (append or '')
+    if seed is not None:
+        draft['seed'] = int(seed)
+    if new_input:
+        src = Path(new_input).resolve()
+        if not src.is_file():
+            raise ValueError(f'Replacement --input not found: {src}')
+        im = ImageOps.exif_transpose(Image.open(src)).convert('RGBA')
+        if draft.get('gen_mode') == 'direct':
+            im.save(ref_path, format='PNG')
+            draft['generation_canvas'] = list(im.size)
+        else:
+            w, h = draft['generation_canvas']
+            im.thumbnail((int(w * 0.92), int(h * 0.92)), Image.Resampling.LANCZOS)
+            canvas = Image.new('RGBA', (w, h), 'white')
+            canvas.alpha_composite(im, ((w - im.width) // 2, (h - im.height) // 2))
+            canvas.convert('RGB').save(ref_path, format='PNG')
+        draft['input'] = str(src)
+        draft['input_sha256'] = sha(src)
+        draft['reference_sha256'] = sha(ref_path)
+
+    draft.setdefault('plan_revisions', []).append({
+        'source_plan_sha256': old_plan_sha,
+        'variant': variant,
+        'new_attempt': job['attempt'],
+        'notes': notes.strip(),
+        'backup': str(rev_dir),
+    })
+    write(plan_path, draft)
+    (run / 'raw/config' / f"{variant}_prompt.txt").write_text(job['prompt'], encoding='utf-8')
+    stage = 'base' if job['kind'] == 'base' else 'variants'
+    print(json.dumps({
+        'status': 'revision_ready_for_regeneration',
+        'run': str(run),
+        'variant': variant,
+        'new_attempt': job['attempt'],
+        'notes': notes.strip(),
+        'next': f'psd_workflow.py generate --run "{run}" --stage {stage}',
+    }, ensure_ascii=False))
+    return draft
 def _use_hf_zerogpu(stage):
     backend = os.getenv('LIVE2D_HF_BACKEND', '').strip().lower()
-    if backend in ('zerogpu', 'gradio'):
+    if backend in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
+        return False
+    if backend in ('zerogpu', 'gradio', 'hf', 'hf-space'):
         return True
     env_key = 'LIVE2D_HF_QWEN_SPACE' if stage == 'qwen' else 'LIVE2D_HF_SEETHROUGH_SPACE'
     if os.getenv(env_key, '').strip():
         return True
-    ep = hf_spaces.endpoint(stage)
-    return 'zerogpu' in ep.lower()
+    return False
 
 
-MAX_QWEN_CALLS = 2
+def _max_attempts_limit(plan):
+    env_val = os.getenv('LIVE2D_MAX_GEN_ATTEMPTS', '').strip()
+    if env_val:
+        try:
+            return max(0, int(env_val))
+        except ValueError:
+            pass
+    return max(0, int(plan.get('max_attempts', 0) or 0))
 
 
 def _enforce_qwen_cap(run, plan, item, target_dir):
-    if plan.get('route') != NATIVE_FRONT:
+    limit = _max_attempts_limit(plan)
+    if limit <= 0:
         return
     gen = run / 'raw/generated'
     seen = set()
@@ -317,14 +596,91 @@ def _enforce_qwen_cap(run, plan, item, target_dir):
                 parent = p.parent.resolve()
                 if parent != target_dir.resolve():
                     seen.add(parent)
-    if item['attempt'] > MAX_QWEN_CALLS or len(seen) >= MAX_QWEN_CALLS:
-        raise ValueError(f"Qwen call limit reached for {item['id']}: at most {MAX_QWEN_CALLS} Qwen calls per project (3+ calls are forbidden).")
+    if item['attempt'] > limit or len(seen) >= limit:
+        raise ValueError(f"Generation attempt limit reached for {item['id']}: configured max_attempts={limit}.")
 
 
 def qwen_batch(runpath,stage,only=None):
     run,plan=load_run(runpath); base=plan['jobs'][0]
     if stage not in ('base', 'variants'):
         raise ValueError('Choose the base or variants stage.')
+    gen_mode = plan.get('gen_mode', 'default')
+    provider_spec = plan.get('provider') or {'name': 'qwen-default', 'type': 'qwen-default'}
+    ptype = (provider_spec.get('type') or 'qwen-default').strip().lower()
+
+    if gen_mode == 'direct' or ptype != 'qwen-default':
+        from custom_image_gen import generate_with_provider
+        selected = [i for i in plan['jobs'] if (i['kind'] == 'base') == (stage == 'base')]
+        if only:
+            wanted = [item.strip() for item in only.split(',') if item.strip()]
+            unknown = [item for item in wanted if item not in {i['id'] for i in selected}]
+            if unknown:
+                raise ValueError('--only names unknown or wrong-stage jobs: ' + ','.join(unknown))
+            selected = [i for i in selected if i['id'] in wanted]
+        if not selected:
+            print('No images planned for this stage.', flush=True)
+            return 0
+        reference = None
+        if stage == 'variants':
+            reference = approved(run, base)[0] / 'qwen.png'
+        elif gen_mode in ('default', 'img2img', 'direct'):
+            reference = run / 'raw/config/qwen_reference.png'
+            if plan.get('reference_sha256') and sha(reference) != plan['reference_sha256']:
+                raise ValueError('Conditioning reference changed')
+        width, height = plan['generation_canvas']
+        for item in selected:
+            if frozen() != plan['frozen_sha256']:
+                raise ValueError('Requirements changed during this generation batch')
+            d = job_dir(run, item)
+            d.mkdir(parents=True, exist_ok=True)
+            rp = d / 'qwen.json'
+            if rp.exists():
+                rec = read(rp)
+                if rec.get('status') == 'completed' and (d / 'qwen.png').is_file() and sha(d / 'qwen.png') == rec.get('output_sha256'):
+                    print(item['id'] + ': reused verified custom generation result', flush=True)
+                    continue
+                raise ValueError(item['id'] + ': existing attempt is incomplete; inspect it and use a new attempt')
+            _enforce_qwen_cap(run, plan, item, d)
+            prompt_file = d / 'prompt.txt'
+            prompt_file.write_text(item['prompt'], encoding='utf-8')
+            started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            seed = plan['seed'] + (item['attempt'] - 1) * 10000
+            eff_mode = 'img2img' if (stage == 'variants' and gen_mode == 'text2img') else ('img2img' if gen_mode == 'default' else gen_mode)
+            res = generate_with_provider(
+                provider_spec,
+                gen_mode=eff_mode,
+                reference=reference,
+                prompt=item['prompt'],
+                prompt_file=prompt_file,
+                output=d / 'qwen.png',
+                width=width,
+                height=height,
+                steps=plan['qwen_steps'],
+                seed=seed,
+            )
+            rec = {
+                'status': 'completed',
+                'gen_mode': eff_mode,
+                'provider': provider_spec.get('name', ptype),
+                'reference_sha256': sha(reference) if reference and reference.is_file() else None,
+                'prompt_sha256': sha(prompt_file),
+                'steps': plan['qwen_steps'],
+                'seed': seed,
+                'started_utc': started,
+                'finished_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                **res,
+            }
+            write(rp, rec)
+            print(f"{item['id']}: {rec['backend']} complete canvas={rec['canvas']} sha={rec['output_sha256'][:12]}; visual review pending", flush=True)
+            if plan.get('require_user_approval'):
+                print(
+                    f"[USER GATE] 自定义模式已暂停在拆层之前，请先确认生成图：{d / 'qwen.png'}\n"
+                    f"  - 确认满意并放行拆层：psd_workflow.py approve-image --run \"{run}\" --variant {item['id']} --notes \"用户确认通过\"\n"
+                    f"  - 不满意继续修图：psd_workflow.py revise-image --run \"{run}\" --variant {item['id']} --notes \"<修改意见>\" --prefix \"<补充提示词>\"",
+                    flush=True,
+                )
+        return len(selected)
+
     if stage == 'base' and _use_hf_zerogpu('qwen'):
         import hf_gradio_stage
         hf_gradio_stage.base(run)
@@ -675,20 +1031,59 @@ def main():
     ap=argparse.ArgumentParser(); sub=ap.add_subparsers(dest='command',required=True)
     sub.add_parser('preflight')
     p=sub.add_parser('new')
-    p.add_argument('--input',required=True)
+    p.add_argument('--input', help='Input single character image (required for default/img2img/direct; optional for text2img)')
     p.add_argument('--route', choices=[NATIVE_FRONT, DIRECTION_SWAP], default=NATIVE_FRONT)
     p.add_argument('--grid', type=int, choices=[9, 25], help='Direction-swap source views including the front.')
     p.add_argument('--state', dest='states', action='append', help='Add a named front expression, eye or hand source. Repeat for additional states.')
     p.add_argument('--project')
+    p.add_argument('--gen-mode', choices=['default', 'img2img', 'text2img', 'direct'], default='default',
+                   help='default: beginner single-image -> Live2D; img2img: custom model img2img; text2img: self-design without input image; direct: bring your own frontal art')
+    p.add_argument('--provider', help='Image generation provider name or builtin type (qwen-default, hf-gradio, hf-inference, local-diffusers, comfyui, openai-compat, custom-cmd, direct)')
+    p.add_argument('--provider-config', help='JSON file defining custom local/HF generation providers (see config/gen_providers.example.json)')
+    p.add_argument('--design-prompt', help='Custom character design prompt (required for --gen-mode text2img, optional for img2img)')
+    p.add_argument('--design-prompt-file', help='Path to a text file containing the custom character design prompt')
+    p.add_argument('--canvas', help='Optional explicit generation canvas WxH, e.g. 960x1664')
+    p.add_argument('--max-attempts', type=int, default=0, help='Optional generation attempt cap (0 = unlimited)')
+    p.add_argument('--require-user-approval', dest='require_user_approval', action='store_true', default=None,
+                   help='Pause after generation and require explicit user approval before SeeThrough split (automatic for custom modes)')
+    p.add_argument('--no-user-approval', dest='require_user_approval', action='store_false',
+                   help='Disable the pre-split user approval pause (default for beginner single-image mode)')
     p=sub.add_parser('scaffold'); p.add_argument('--project',required=True)
-    p=sub.add_parser('qwen'); p.add_argument('--run',required=True); p.add_argument('--stage',choices=['base','variants'],required=True)
-    p.add_argument('--only',help='comma-separated job ids: pilot a subset of the selected stage; completed jobs are still verified and reused')
+    for gen_cmd in ('qwen', 'generate'):
+        p=sub.add_parser(gen_cmd); p.add_argument('--run',required=True); p.add_argument('--stage',choices=['base','variants'],required=True)
+        p.add_argument('--only',help='comma-separated job ids: pilot a subset of the selected stage; completed jobs are still verified and reused')
+    for app_cmd in ('approve-image', 'approve-base'):
+        p=sub.add_parser(app_cmd)
+        p.add_argument('--run', required=True)
+        p.add_argument('--variant', default='base_open')
+        p.add_argument('--notes', default='用户确认通过，放行进入拆层')
+    for rev_cmd in ('revise-image', 'revise-base'):
+        p=sub.add_parser(rev_cmd)
+        p.add_argument('--run', required=True)
+        p.add_argument('--variant', default='base_open')
+        p.add_argument('--notes', required=True, help='Feedback explaining why the image needs refinement')
+        p.add_argument('--prefix', default='', help='Text prepended to the generation prompt')
+        p.add_argument('--append', default='', help='Text appended to the generation prompt')
+        p.add_argument('--prompt', help='Optional full replacement prompt')
+        p.add_argument('--seed', type=int, help='Optional new random seed')
+        p.add_argument('--input', dest='new_input', help='Optional replacement reference/direct image')
     for c in ['split','export']: p=sub.add_parser(c); p.add_argument('--run',required=True)
     a=ap.parse_args()
     if a.command=='preflight': preflight()
-    elif a.command=='new': new_run(a.input, a.grid, a.project, route=a.route, states=a.states)
+    elif a.command=='new':
+        new_run(
+            a.input, a.grid, a.project,
+            route=a.route, states=a.states, gen_mode=a.gen_mode,
+            provider=a.provider, provider_config=a.provider_config,
+            design_prompt=a.design_prompt, design_prompt_file=a.design_prompt_file,
+            canvas_spec=a.canvas, max_attempts=a.max_attempts,
+            require_user_approval=a.require_user_approval,
+        )
     elif a.command=='scaffold': scaffold(a.project)
-    elif a.command=='qwen': qwen_batch(a.run,a.stage,a.only)
+    elif a.command in ('qwen', 'generate'): qwen_batch(a.run,a.stage,a.only)
+    elif a.command in ('approve-image', 'approve-base'): approve_image(a.run, a.variant, a.notes)
+    elif a.command in ('revise-image', 'revise-base'):
+        revise_image(a.run, a.variant, a.notes, prefix=a.prefix, append=a.append, prompt=a.prompt, seed=a.seed, new_input=a.new_input)
     elif a.command=='split': split_batch(a.run)
     elif a.command=='export': export_psds(a.run)
 if __name__=='__main__':

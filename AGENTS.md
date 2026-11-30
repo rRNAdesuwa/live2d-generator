@@ -61,15 +61,16 @@ DSH 必须实时监督自己的任务，方法见 TOOL 第 5.1 节。必须用�
 1. **单会话直跑标准工具**：优先直接调用 `TOOL.md` 列出的现成工具（`psd_workflow.py`、`hf_gradio_stage.py`、`prepare_native_autoface.py`、`bind_front_hair_turn.py`、`cubism_native_export.py`、`cubism_sdk_probe.py`），禁止为环境预检、工具链验证或常规阶段派发子代理，禁止手写几十个一次性 `_probe_*.py` 试探脚本。
 2. **批量合并与拼图审图**：同阶段多项只读检查合并为单条脚本输出精简 JSON；同阶段多张原帧用 `tools/build_review_sheet.py` 拼成 1–2 张带编号对照图后一次查看，禁止逐张读取数十张原图撑爆上下文。
 3. **禁止高频空转轮询**：HF 生图/拆层与 Cubism 导出直接同步执行或由单一监测脚本内部等待完成后返回，禁止模型高频反复调用 `job_output` / `wait_agent`。
-4. **按规直断，禁止长篇假设推演**：文档已定规则（Qwen 上限 2 次、戴帽角色保留原帽并在默认拆层裁帽时走 `tools/refine_head_hat.py` 头框补拆且宽檐帽按 `hat_lining` 在后发后 / `hat_front` 在前发前分层、`face.png` 头皮越界压盖后发时用 `tools/fix_face_scalp.py` 修剪、前发用紧密包围盒与 `bind_front_hair_turn.py`、眨眼按实测面部倾角对齐并消除下残线用 `bind_eyelids_gpt.py`、嘴部用瘦牙 + 3D 鼻突/下巴内收错切 + 分辨率自适应柔化的 `bind_mouth_v2.py`）直接执行；命令报错直接读取原始 traceback 修复对应行，不做大段发散性头脑风暴。
+4. **按规直断，禁止长篇假设推演**：文档已定规则（小白默认单图直出、自定义模型可选图生图/文生图/直导且不设硬性生图次数锁、戴帽角色保留原帽并在默认拆层裁帽时走 `tools/refine_head_hat.py` 头框补拆且宽檐帽按 `hat_lining` 在后发后 / `hat_front` 在前发前分层、`face.png` 头皮越界压盖后发时用 `tools/fix_face_scalp.py` 修剪、前发用紧密包围盒与 `bind_front_hair_turn.py`、眨眼按实测面部倾角对齐并消除下残线用 `bind_eyelids_gpt.py`、嘴部用瘦牙 + 3D 鼻突/下巴内收错切 + 分辨率自适应柔化的 `bind_mouth_v2.py`、导出同步输出预置动作与 LLM 语义控制 JSON 并支持 `tools/web_preview.py` 内置轻量 Web 预览）直接执行；命令报错直接读取原始 traceback 修复对应行，不做大段发散性头脑风暴。
 
 ## 路线与边界
 
-默认路线为 `native-front`。Qwen 从输入生成一张同角色正面全身立绘 `base_open`。通过复核后直接做 SeeThrough 原生拆分、语义映射、排序及正面 PSD 回读。要求绑定时，从这份 PSD 创建 Cubism 全身与面部变形器，先验左右、上下单轴，再做四角，随后接入帽发、颈身、眼口、肢体、物理和待机，导出并实际播放。九点和中间位的验收帧取自本次模型。Qwen 不生成单件图层。角色像素须追溯到本张图的 SeeThrough 输出或其原生细分。通用库件须有来源、授权和哈希。
+默认路线为 `native-front`（面向小白用户保持零配置默认：**输入单图 → 内置默认生图正面全身立绘 `base_open` → SeeThrough 原生拆分 → 语义映射/PSD → Cubism 原生绑定 → 导出 Live2D 运行包 + 预置动作/LLM 语义控制 JSON + 内置轻量 Web 预览**）。同时开放完全可自定义的立绘生产方式：移除强制默认 Qwen 与强制图生图限制，允许通过 `--gen-mode default|img2img|text2img|direct` 与 `--provider` / `--provider-config` 在本地或 HuggingFace 部署调用任意生图模型（可选图生图、自行设计文生图或直接导入已有正面立绘）。立绘通过复核后直接做 SeeThrough 原生拆分、语义映射、排序及正面 PSD 回读。要求绑定时，从这份 PSD 创建 Cubism 全身与面部变形器，先验左右、上下单轴，再做四角，随后接入帽发、颈身、眼口、肢体、物理和待机，导出并实际播放。九点和中间位的验收帧取自本次模型。生图模型不生成单件图层。角色像素须追溯到本张图的 SeeThrough 输出或其原生细分。通用库件须有来源、授权和哈希。
 
-- 仅在用户明确要求新建生成项目或重做立绘、差分时运行 Qwen。异常检查使用 TOOL 第 7 节的内置生图工具。继续已交付模型须由用户指定。
-- **戴帽角色保留原帽 + 自定义头框补拆（严禁为帽子刷 Qwen）。** 参考角色佩戴帽子（草帽、贝雷帽、尖顶帽、礼帽等）时，正面立绘保留原帽型与比例；常规 SeeThrough 若因默认 `src_head.png` 裁切导致 `headwear.png` 为空或残缺，严禁退回 Qwen 缩小或反复重画帽子，直接用 `tools/refine_head_hat.py`（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义大头框 `crop_xyxy` + `headwear_prompt` 补跑原生 Group 1，宽檐/深帽再按原生深度拆分为前帽面与后帽衬（详见 `LAYER.md` 第 3～5 节与 `TOOL.md` 第 4 节）。仅在用户明确要求无帽版本时才去帽补发。
-- **不得调用 3 次及以上 Qwen。** 同一单正面 `native-front` 项目对 Qwen 的调用总次数严格上限为 2 次（`a01` 首图 + 至多 1 次 `a02` 定点返工，由脚本硬拦截）。
+- 仅在用户明确要求新建生成项目或重做立绘、差分时运行生图模型。异常检查使用 TOOL 第 7 节的内置生图工具或本会话视觉核查。继续已交付模型须由用户指定。
+- **戴帽角色保留原帽 + 自定义头框补拆（避免为帽子盲目反复重画）。** 参考角色佩戴帽子（草帽、贝雷帽、尖顶帽、礼帽等）时，正面立绘保留原帽型与比例；常规 SeeThrough 若因默认 `src_head.png` 裁切导致 `headwear.png` 为空或残缺，无需退回重画或缩小帽子，直接用 `tools/refine_head_hat.py`（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义大头框 `crop_xyxy` + `headwear_prompt` 补跑原生 Group 1，宽檐/深帽再按原生深度拆分为前帽面与后帽衬（详见 `LAYER.md` 第 3～5 节与 `TOOL.md` 第 4 节）。仅在用户明确要求无帽版本时才去帽补发。
+- **可自定义生图模型与次数策略（自定义模式生图拦截）。** 不再硬编码绑定默认 Qwen 或 2 次硬拦截；面向小白用户默认 `--gen-mode default` 走单图输入→默认 Qwen 正面化并直通拆层与绑定；进阶用户可通过 `config/gen_providers.example.json` 配置任意本机/HF 模型并自由选择 `img2img`、`text2img`（自行设计）或 `direct`（直导正面立绘），如需限制尝试次数可显式传 `--max-attempts N` 或环境变量 `LIVE2D_MAX_GEN_ATTEMPTS`。**凡自定义模式（`gen_mode != default` 或自定义 `provider != qwen-default`），默认开启生图后用户确认拦截（`require_user_approval: true`）：必须将本次生成立绘展示给用户并获得用户明确确认（`psd_workflow.py approve-image`）后才放行进入 SeeThrough 拆层；用户不满意则用 `psd_workflow.py revise-image` 继续修图并生成新 attempt，未获用户确认前严禁自行进入拆层。**
+- **交付导向为「LLM 语义感知表情/动作驱动」+ 轻量 Web 预览。** 导出时由 `tools/build_preview_bundle.py` 自动附带 `<name>.preview.motion3.json` 与 `<name>.preview_presets.json`（含情绪/动作语义预设与 `POST /api/intent` 控制协议），并通过 `tools/web_preview.py` 提供开箱即用的本地 Web 预览与 LLM 实时语义驱动。
 - 仅当用户明确要求用独立方向图换图时才选 `direction-swap`，按指定网格取材，见 LAYER 第 3 节及 RIGGING 第 9 节。要求“转头”“四角”“完整绑定”或“九点验收”时均沿用正面原生路线。身体和肢体的合成幅度按 LAYER 的 MOTION_POLICY。
 - 正面立绘保留角色自然闭嘴、双眼最大睁开的形状。眨眼、视线、眉眼和肢体小摆从正面分层绑定。通用嘴、圈纹、腮红按索引调用。明确需要另画的表情或替换手势按名加入正面状态取材，逐张独立拆分。
 - 固有资产只从 `assets/library/INDEX.json` 调用，按ID/种类/方向选择，不扫描旧output、候选库或校验目录；调用方法见TOOL第6节。角色专用骨架模板须保留scope，不能冒充任意角色通用骨架。

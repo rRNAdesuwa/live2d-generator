@@ -4,13 +4,18 @@
 > - **本文件 `README.md` 及 `deploy/`、`docs/` 仅供人类用户阅读**，用于了解环境安装、本机/Hugging Face 部署和上手步骤。
 > - **AI Agent（如 DSH / Codex / Antigravity）不读 `README.md`**，只按当前任务最小化读取冻结规范：[AGENTS.md](AGENTS.md)（总入口）、[TOOL.md](TOOL.md)（工具接口）、[LAYER.md](LAYER.md)（生图/拆层/PSD）、[RIGGING.md](RIGGING.md)（Cubism 绑定与实播）。
 
-Windows x64 源码工程。输入一张角色参考图，默认用 **Qwen Image 2.1** 生成一张同角色正面全身立绘，再用 **SeeThrough** 原生拆出透明 RGBA 图层和深度图、封装分层 PSD，随后在 **Live2D Cubism Editor 5.3.04** 中完成原生绑定、导出 `.cmo3` / `.moc3` / `.model3.json` 并在官方 Web SDK 实播验收。
+Windows x64 源码工程，面向 **「LLM 语义感知表情与动作驱动」** 的轻量 Live2D 生产与预览工具链（不卷 VTB 面捕路线）。
 
-Qwen 生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
+- **面向小白默认零配置**：输入 1 张角色参考图 → 默认正面化生成 → **SeeThrough** 原生拆层 → **Live2D Cubism 5.3.04** 原生绑定与导出 → 自动附带预置巡检动作 `.preview.motion3.json`、LLM 语义预设 `.preview_presets.json` 与内置轻量 Web 预览。
+- **面向自定义用户完全开放**：移除默认 Qwen 与强制图生图限制，支持在本地或 Hugging Face 部署调用任意生图模型（`hf-gradio`、`hf-inference`、`local-diffusers`、`comfyui`、`openai-compat`、`custom-cmd`），支持**图生图（`img2img`）**、**免参考图自行设计（`text2img`）**或**直导正面立绘（`direct`）**；自定义模式自动在生图后**拦截待用户确认**，满意放行拆层、不满意继续修图。
+- **已取消 DeepSeek Harness（DSH）依赖**：改为内置轻量 Web Studio（[tools/web_preview.py](tools/web_preview.py)）与后台自带 Agent（[tools/studio_agent.py](tools/studio_agent.py)），放行拆分后自动接管质检、头皮/缺件返工判定与绑定衔接，无需向外部 Agent 注入大段规范文档、彻底杜绝系统提示词污染。
 
-**核心取材边界：**
-- **已支持戴帽子角色**：SeeThrough 默认整图拆层的 `src_head.png` 只按头部外扩 20%，大帽檐/尖顶帽会被裁掉导致 `headwear` 为空；现在正面立绘完整保留原帽，遇到默认拆层裁帽时直接用 [tools/refine_head_hat.py](tools/refine_head_hat.py)（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义头框 `crop_xyxy` + `headwear_prompt` 补跑 Group 1，宽檐/深帽再按原生深度拆为 `hat_front`（压前发前）与 `hat_lining`（压后发后），**严禁为帽子反复刷 Qwen**。扎啤大肥鱼误我好事😡😡😡
-- **单正面项目 Qwen 严格最多调用 2 次**（首图 `a01` + 至多 1 次定点返工 `a02`，脚本硬拦截第 3 次）。（傻逼大肥鱼为了一顶帽子返工19次烧了我37min的额度真屋檐了）
+生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Hugging Face 云端 GPU**，两段可以分别独立选择本机或云端。
+
+**核心取材与绑定特性：**
+- **支持戴帽子角色**：SeeThrough 默认整图拆层的 `src_head.png` 只按头部外扩 20%，大帽檐/尖顶帽会被裁掉导致 `headwear` 为空；现在正面立绘完整保留原帽，遇到默认拆层裁帽时直接用 [tools/refine_head_hat.py](tools/refine_head_hat.py)（支持本机 GPU 与 HF ZeroGPU `/refine_head`）按自定义头框 `crop_xyxy` + `headwear_prompt` 补跑 Group 1，宽檐/深帽再按原生深度拆为 `hat_front`（压前发前）与 `hat_lining`（压后发后）。
+- **自定义模式生图拦截与次数可配**：不再硬编码 2 次生图封顶（如需限制可显式设置 `--max-attempts N` 或 `LIVE2D_MAX_GEN_ATTEMPTS`）；自定义模式生图后强制等待用户确认放行（`approve-image`）或继续修图（`revise-image`）。
+- **自动头皮修剪、倾角无残线眨眼与遮罩式 3D 口腔**：拆层后自动用 [tools/fix_face_scalp.py](tools/fix_face_scalp.py) 修剪 `face.png` 越界头皮；眨眼按实测面部倾角对齐并四带压缩消除上下残线（[tools/bind_eyelids_gpt.py](tools/bind_eyelids_gpt.py)）；嘴部由 [tools/bind_mouth_v2.py](tools/bind_mouth_v2.py) 实现**纯头部旋转静态口腔内件 + 上下同色皮肤唇遮罩开合 + 3D 鼻突/下巴内收错切 + 分辨率自适应柔化**；后发与肩下发束统一至连续变形器消除肩线割裂。
 
 ---
 
@@ -24,11 +29,22 @@ Qwen 生图与 SeeThrough 拆层均支持**纯本地部署**或**部署到 Huggi
 # 1. 校验四份冻结规范（应返回 "status": "frozen"）
 py -3.12 -B tools/frozen_docs.py
 
-# 2. 创建项目主环境（本机拆层与云端客户端共用此 venv）
+# 2. 创建项目主环境（本机拆层、内置 Web Studio 与云端客户端共用此 venv）
 py -3.12 -m venv .local/see-through-env
 $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -m pip install -r config/requirements-client.txt
+
+# 3. 复制环境配置模板并填写你自己的 API Key（已取消 DSH 支持，改为网页内置后台 Agent）
+Copy-Item .env.example .env
+# 编辑 .env，填入 LIVE2D_AGENT_API_BASE / LIVE2D_AGENT_MODEL / LIVE2D_AGENT_API_KEY
+# （如使用私有 Hugging Face Space / Inference，同时填入 HF_TOKEN；.env 已被 .gitignore 排除不会提交）
 ```
+
+> **快速启动内置 Web Studio（生图制作 + 后台自动 Agent + Live2D 语义预览）**：
+> ```powershell
+> .\.local\see-through-env\Scripts\python.exe -B tools/web_preview.py --open
+> ```
+> 打开浏览器访问 `http://127.0.0.1:8765`，也可直接在左侧「0. 环境与内置 Agent API Key 配置（.env）」面板填写并保存到本地 `.env`。自定义生图模型模板见 [config/gen_providers.example.json](config/gen_providers.example.json)。
 
 通用嘴组（手绘笔触新版 `mouths/art_v2`、兼容旧版 `mouths/art_v1`、`mouths/rig_v10`）与表情贴图（`expressions/`）已直接随本仓库发布（索引见 [assets/library/INDEX.json](assets/library/INDEX.json)），clone 后即可直接使用，无需额外下载素材包。嘴部默认采用 Live2D 官方教程的**同色皮肤上下嘴唇闭合 + 手绘口腔蒙版**方案（[tools/bind_mouth_v2.py](tools/bind_mouth_v2.py)），从角色自身拆出的 `face.png` + `mouth.png` 抽离带皮肤羽化外缘的上下唇，无 0.05 突变与肤色接缝。
 
@@ -229,34 +245,66 @@ npm.cmd install --prefix .local/sdk-build --no-save typescript@5.9.3
 
 ---
 
-## 六、从一张新参考图开始运行
+## 六、使用方式（Web Studio 一键制作 / CLI 批处理 / LLM 语义驱动）
 
-将角色参考图放入 `input/character.png`（本机或 HF 环境变量按第三/四节配好后）：
+### 6.1 推荐：使用内置轻量 Web Studio（已脱离 DSH）
+
+1. 按第一节复制 `.env.example` 为 `.env` 并填入自己的 `LIVE2D_AGENT_API_KEY`（及可选 `HF_TOKEN`）；
+2. 启动服务：
+   ```powershell
+   .\.local\see-through-env\Scripts\python.exe -B tools/web_preview.py --open
+   ```
+3. 在 **`🎨 角色生图与自动制作`** 页面：
+   - **小白默认**：拖入 1 张参考图 → 点击「创建项目并开始生图」→ 自动正面化并直通拆层与绑定；
+   - **自定义模式**：选择 `img2img` / `text2img`（自行设计）/ `direct`（直导正面立绘）并任选本机或 HF 模型 → 出图后页面自动拦截对照 → 不满意填写意见点「继续修图」，满意点击「✅ 满意，放行并自动完成拆层与绑定」交由内置后台 Agent 自动推进；
+4. 在 **`✨ Live2D 预览与语义控制`** 页面体验实时 WebGL2 渲染、预置巡检动作 `.preview.motion3.json`、12 组情绪/微动作预设，或从外部 LLM 后端实时推送：
+   ```bash
+   curl -X POST http://127.0.0.1:8765/api/intent \
+     -H "Content-Type: application/json" \
+     -d '{"emotion":"shy","intensity":0.9,"action":"curious_tilt","speaking":true,"text":"你好呀~"}'
+   ```
+
+### 6.2 命令行模式（小白默认 & 自定义模型）
 
 ```powershell
 $taskPython = '.\.local\see-through-env\Scripts\python.exe'
 & $taskPython -B tools/psd_workflow.py preflight
-& $taskPython -B tools/psd_workflow.py new --input .\input\character.png --project my_avatar
-& $taskPython -B .\workspace\my_avatar\raw\config\01_generate_base.py
-```
 
-随后按阶段推进：
-1. 立绘画面复核通过后运行 `workspace\my_avatar\raw\splited\config\03_split.py`；
-2. 核对脸底、发层、颈领与前后裙遮挡并完成语义映射后，运行 `workspace\my_avatar\processed\config\04_export_psd.py` 导出并回读正面 PSD；
-3. 运行 `workspace\my_avatar\rigging\config\05_bind.py` 导入静态 Cubism 工程，随后按绑定工具链完成单轴、四角、前发贴廓转向（`tools/bind_front_hair_turn.py`）、粗眼线开口向上眨眼与 Z 轴全量程（`tools/bind_eyelids_gpt.py`）、表情物理与 SDK 实播导出。
+# 小白默认：单图输入 -> 默认正面化 -> 直通拆层
+& $taskPython -B tools/psd_workflow.py new --input .\input\character.png --project my_avatar
+& $taskPython -B tools/psd_workflow.py generate --run .\workspace\my_avatar --stage base
+
+# 自定义自行设计（免参考图，任意本机/HF 模型，生图后自动拦截等待用户确认）
+& $taskPython -B tools/psd_workflow.py new --gen-mode text2img `
+    --provider hf-flux-dev --provider-config config/gen_providers.example.json `
+    --design-prompt "银发蓝瞳双马尾水手服少女，正面全身站立" --canvas 960x1664 --project my_custom
+& $taskPython -B tools/psd_workflow.py generate --run .\workspace\my_custom --stage base
+# 满意放行：
+& $taskPython -B tools/psd_workflow.py approve-image --run .\workspace\my_custom --notes "用户确认通过"
+# 或继续修图：
+& $taskPython -B tools/psd_workflow.py revise-image --run .\workspace\my_custom --notes "改成双马尾" --prefix "超长双马尾，"
+```
 
 ---
 
-## 七、可选工具与许可说明
+## 七、测试记录（Test Records）
+
+| 日期 | 测试项 / 版本 | 覆盖内容 | 实测结论 |
+|---|---|---|---|
+| 2026-11-29 | **戴帽全流程 & 绑定精修 (`strawhat_blue_01` v1–v5)** | 宽檐草帽自定义头框补拆（`refine_head_hat.py`）+ 前后帽分层（`hat_lining < hair_back < hair_front < hat_front`）；`face.png` 越界头皮修剪（`fix_face_scalp.py`，露头皮 `3738px -> 0px`）；实测面部倾角对齐（`-4.222°`）四带压缩无残线眨眼；瘦牙版手绘口腔 + 3D 鼻突/下巴内收错切 + 预乘 Alpha 分辨率自适应柔化 | 官方 Cubism Web SDK 实播全部通过（`nonfinite=0, flipped=0`），用户验收通过；空会话绑定独立验收 27/28 公开参数有效响应、5 组 `.exp3.json` 表情与 4s 循环待机正常 |
+| 2026-11-29 | **口腔静态遮罩重做 & 肩部断发修复 (`strawhat_blue_01` v6–v9)** | 将 `MouthV2_inner / teeth_upper / tongue` 完全解绑 `ParamMouthOpenY/Form`（0 开合键位，纯随头部 `Warp34` 旋转），放大静态腔体并上移覆盖（消除 `open_pout` 上缘露皮）；给上下皮肤唇改用角部加密非均匀拓扑网格（`630–675` 顶点，`|nx|∈[0.78,1.04]` 集中 9 列）+ 去嘴角暗须 + 超椭圆圆润曲线并抬高上唇拱位；将 `Native_hair_locks` 统一重挂入 `NativeBackHairTurn` 并还原未切割完整 `back hair.png` 消除 `y=280` 1px 横缝 | 官方 SDK 1024×1024 原生超清实拍：`v8 → v9` 嘴角圆润度 `H@92%` 提升 2 倍（`half_0: 0.235→0.551`、`open_0: 0.248→0.504`、`open_smile: 0.273→0.488`、`open_pout: 0.270→0.537`），`H@95%` 从 `0.16–0.20` 提升至 `0.32–0.42`，`open_smile` 上唇相对嘴角抬升 `+4.94px → +5.83px`，全 6 嘴型与肩部大幅摆发（`Z=±25°, HairBack=±0.9`）全部 `nonfinite=0, flipped=0, errors=[]` |
+| 2026-11-29 | **可自定义生图后端 & 自定义模式用户拦截门禁** | 端到端自动化验证 4 种模式：`default`（小白单图直通 `require_user_approval=False`）、`text2img`（免参考图自行设计）、`direct`（直导正面立绘）、`custom-cmd`（自定义脚本 `img2img`）；验证自定义模式 `a01` 即使写入 Agent `accept` 仍被硬拦截 → `revise-image` 保留 `a01` 生成 `a02`（仍拦截）→ `approve-image` 核验 `a02` SHA 后解锁拆层 | 全部断言通过（5/5 拦截与修图循环检查点通过），`tools/frozen_docs.py` 校验 `frozen` |
+| 2026-11-29 | **内置轻量 Web Studio + 预置 JSON + 脱离 DSH 后台 Agent** | 导出自动生成 `.preview.motion3.json`（14s 巡检）与 `.preview_presets.json`（12 组 LLM 语义情绪/微动作）；无头与交互式 Chrome 实测双页工作台（`🎨 角色生图与自动制作` + `✨ Live2D 预览与语义控制`）、`.env` 密钥配置读写、`POST /api/intent` SSE 实时情绪推流与 `v9` 实机渲染 | 0 控制台报错、0 网络报错、SSE 推流与预置 Motion3 播放正常，彻底脱离 DSH |
+| 2026-11-30 | **脱离 DSH 纯网页端多模态 `deepseek-flash` 全自动本地闭环 (`earmuff_winter_local_01–04`)** | 单图输入强俯拍+歪头冬季毛绒耳罩角色（无帽），全程由网页内置 `deepseek-flash` 视觉自主完成：① 看参考图编写无帽子暗示+强制 0° 扶正头部+自然微拢五指的 `960×1664` 提示词；② 本机 RTX 5060 Ti 16GB ComfyUI Qwen 生图 + 拆层前 DS 3 格高清特写复核（带青色 0° 水平网格的面部放大图 + 左右手 4× 放大特写，自动拦截歪头与 4 指/爪手并返工至 `a02` 通过）；③ 自动调用 ComfyUI `/free` 释放显存 → 本机 SeeThrough 原生拆层 → DS 看拼图修剪越界头皮（`1503px→20px`）+ 大头框补拆耳罩并经前景连通域过滤剔除背景漂浮幻觉块（`8170px` 纯净耳罩）；④ 补齐 `handwear` 等全部 18 个 SeeThrough 语义层，按原生 Marigold 深度排前后层序并沿透明中缝自动拆出独立左右臂；⑤ Cubism 5.3.04 原生全流程绑定（含眼白倾角对齐的 `bind_mouth_v2`、身体三轴、独立左右臂摆动 `ParamArmL/R`、呼吸、视线、双眉、Z 轴全量程、前发紧密包围盒、无残线眨眼、v9 圆润嘴部与头发/衣摆 4 组原生 `.physics3.json`）；⑥ 官方 Cubism WebGL2 SDK 9 格实拍验收并自动载入网页预览 | **脱离 DSH 纯网页端全面追平并超越原 DSH 基准**：全程零 DSH、零 ZeroGPU、零手动介入；官方 SDK 实播 `nonfinite=0, flipped=0, load_errors=[]`，实测面部倾角 **`0.95°`**，**`25` 组响应参数**（超过原 DSH `strawhat_v9` 的 15 组，含独立左右臂摆动），4 组原生 `.physics3.json` 经官方 Framework 加载并验证实测摆动（`15.22px` 阻尼回稳），9 格实拍全身双臂五指/外套/裙/中筒袜/靴与 8 组头部表情姿态纯净无杂块全部通过 |
+
+---
+
+## 八、可选工具与许可说明
 
 | 使用情形 | 下载与配置 |
 |---|---|
-| 在 DeepSeek Harness 中运行整轮自动化制作 | 安装 Windows 版 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/releases)（参考 0.2.1-rc.3）。使用 JS 数学运算接口时运行 `& $taskPython -m pip install quickjs==1.19.4`。派发全流程时无需让 Agent 读 `README.md`，直接指向工作区与输入图文件名即可。 |
+| 配置网页内置后台 Agent 与云端 Token | 复制 `.env.example` 为 `.env` 并填写 `LIVE2D_AGENT_API_BASE`、`LIVE2D_AGENT_MODEL`、`LIVE2D_AGENT_API_KEY`（及可选 `HF_TOKEN`），也可在 Web Studio 左侧「0. 环境配置」面板中直接保存。**已取消对 DeepSeek Harness（DSH）的依赖。** |
 | 单独启动 CPU 视觉辅助服务 | 下载 llama.cpp **b12015 Windows x64 CPU** 放入 `vendor/llama.cpp/b12015/`，运行 `tools/prepare_release_models.py vision --download`，再用 `scripts/start-local-services.ps1 -Service Vision` 启动（锁见 [config/model-locks/vision.json](config/model-locks/vision.json)）。 |
 | 打包校验发布 ZIP | `py -3.12 -B tools/package_project_release.py --version YYYY.MM.DD` 或 `--verify <zip>`。 |
 
-第三方软件、模型权重与原始角色的授权及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。个人输入图、工程文件、凭据与本机日志默认已被 `.gitignore` 排除，请自行妥善保管。
-
-其实gpt比肥鱼干的好多了，但是不是所有人都有gpt。国模，隐忍，，，
-
-为什么ds已经性价比很低了而且做的烂还要用大肥鱼？因为我是d考子。亿万鲸子必须隐忍。。。
+第三方软件、模型权重与原始角色的授权及署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。个人输入图、工程文件、`.env` 凭据与本机日志默认已被 `.gitignore` 排除，请自行妥善保管。

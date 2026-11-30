@@ -1,0 +1,1349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live2D Generator Studio · 生图制作 &amp; 语义预览</title>
+<style>
+:root {
+  --bg: #0d1117;
+  --panel: #151b24;
+  --panel-2: #1d2532;
+  --border: #2a3547;
+  --text: #e7edf7;
+  --muted: #8f9bb3;
+  --accent: #5b8cff;
+  --accent-soft: rgba(91,140,255,.16);
+  --ok: #38c98a;
+  --ok-soft: rgba(56,201,138,.15);
+  --warn: #f5b942;
+  --warn-soft: rgba(245,185,66,.15);
+  --danger: #f06565;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; overflow: hidden; }
+.shell { display: flex; flex-direction: column; height: 100vh; }
+
+/* Global Top Navigation */
+.nav { height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #10151e; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.brand { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; letter-spacing: .01em; }
+.brand-badge { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: #9fc0ff; border: 1px solid rgba(91,140,255,.35); }
+.nav-tabs { display: flex; gap: 6px; margin-left: 8px; }
+.nav-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 500; transition: .15s; }
+.nav-btn:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.nav-btn.active { background: var(--accent-soft); border-color: rgba(91,140,255,.5); color: #fff; }
+.nav-right { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.dot.ready { background: var(--ok); }
+
+/* Views */
+.view { display: none; flex: 1; min-height: 0; overflow: hidden; }
+.view.active { display: flex; }
+
+/* Common controls */
+.btn { cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 500; transition: .15s; }
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ok { background: var(--ok); border-color: var(--ok); color: #0b1a13; font-weight: 600; }
+.btn.warn { background: var(--warn-soft); border-color: rgba(245,185,66,.5); color: #ffd982; }
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+  width: 100%; background: #0e131b; color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 9px; font: inherit;
+}
+textarea { resize: vertical; }
+input[type="range"] { flex: 1; accent-color: var(--accent); }
+.sec { margin-bottom: 14px; }
+.sec-title { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+.card { padding: 12px; border-radius: 10px; background: rgba(0,0,0,.22); border: 1px solid var(--border); }
+.row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.row label { font-size: 12px; color: var(--muted); min-width: 76px; flex-shrink: 0; }
+.chip-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.chip { cursor: pointer; text-align: left; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12px; transition: .15s; }
+.chip:hover { border-color: var(--accent); }
+.chip.active { border-color: var(--accent); background: var(--accent-soft); color: #fff; }
+.code { font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; color: #b9d2ff; white-space: pre-wrap; word-break: break-all; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); }
+.badge.ok { background: var(--ok-soft); border-color: rgba(56,201,138,.45); color: #7ef0bb; }
+.badge.warn { background: var(--warn-soft); border-color: rgba(245,185,66,.5); color: #ffd982; }
+.badge.accent { background: var(--accent-soft); border-color: rgba(91,140,255,.45); color: #a7c5ff; }
+
+/* === VIEW 1: GENERATION STUDIO === */
+.studio-layout { display: grid; grid-template-columns: 410px 1fr; width: 100%; height: 100%; }
+.studio-left { background: var(--panel); border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; }
+.studio-right { display: flex; flex-direction: column; padding: 14px 16px; overflow-y: auto; gap: 12px; }
+.mode-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mode-card { cursor: pointer; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); transition: .15s; }
+.mode-card:hover { border-color: var(--accent); }
+.mode-card.active { border-color: var(--accent); background: var(--accent-soft); }
+.mode-card .t { font-weight: 600; font-size: 12px; color: #fff; }
+.mode-card .d { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.dropzone { border: 1.5px dashed #394861; border-radius: 10px; padding: 14px; text-align: center; cursor: pointer; background: rgba(0,0,0,.18); transition: .15s; }
+.dropzone:hover, .dropzone.drag { border-color: var(--accent); background: var(--accent-soft); }
+.dropzone img { max-height: 150px; max-width: 100%; border-radius: 8px; margin-top: 8px; display: block; margin-inline: auto; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 320px; }
+.img-box { display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--border); background: #0c1017; overflow: hidden; }
+.img-box-head { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; background: #131923; }
+.img-box-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; min-height: 290px; background: repeating-conic-gradient(#171d27 0 25%, #11161f 0 50%) 0/20px 20px; }
+.img-box-body img { max-width: 100%; max-height: 440px; object-fit: contain; border-radius: 6px; }
+.empty-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 20px; }
+.gate-banner { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(245,185,66,.5); background: linear-gradient(135deg, rgba(245,185,66,.12), rgba(91,140,255,.08)); }
+.gate-banner.approved { border-color: rgba(56,201,138,.5); background: linear-gradient(135deg, rgba(56,201,138,.12), rgba(91,140,255,.06)); }
+.attempt-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.attempt-thumb { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--panel); text-align: center; flex-shrink: 0; width: 78px; }
+.attempt-thumb.active { border-color: var(--accent); background: var(--accent-soft); }
+.attempt-thumb img { width: 68px; height: 84px; object-fit: cover; border-radius: 5px; display: block; }
+.log-box { background: #0a0d12; border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: 170px; overflow-y: auto; font: 11px/1.45 ui-monospace, Consolas, monospace; color: #9fc4ff; white-space: pre-wrap; }
+
+/* === VIEW 2: STANDALONE AGENT (DSH-FREE) === */
+.agent-layout { display: grid; grid-template-columns: 330px 1fr; width: 100%; height: 100%; }
+.agent-side { background: var(--panel); border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; }
+.agent-main { display: flex; flex-direction: column; height: 100%; padding: 14px 16px; gap: 10px; }
+.chat-stream { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.bubble { max-width: 82%; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; line-height: 1.5; }
+.bubble.user { align-self: flex-end; background: var(--accent-soft); border-color: rgba(91,140,255,.45); }
+.bubble.bot { align-self: flex-start; }
+.bubble .tool-log { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: #0c1017; font: 11px/1.4 ui-monospace, Consolas, monospace; color: #8fb8ff; }
+.chat-input-bar { display: flex; gap: 8px; }
+
+/* === VIEW 3: LIVE2D PREVIEW & LLM SEMANTIC === */
+.preview-layout { display: grid; grid-template-columns: 1fr 390px; width: 100%; height: 100%; }
+.stage-wrap { position: relative; display: flex; flex-direction: column; overflow: hidden; background: radial-gradient(circle at 50% 35%, #1d2534 0%, #0f131a 72%); }
+.stage-wrap.bg-checker { background: repeating-conic-gradient(#d8dee9 0 25%, #eceff4 0 50%) 0/24px 24px; }
+.stage-wrap.bg-light { background: linear-gradient(180deg, #f3f5f9 0%, #e4e9f2 100%); }
+.stage-wrap.bg-green { background: #00b140; }
+.topbar { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none; }
+.pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 999px; background: rgba(15,19,26,.78); border: 1px solid rgba(255,255,255,.1); backdrop-filter: blur(8px); font-size: 12px; color: var(--text); }
+.toolbar-btns { pointer-events: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.icon-btn { cursor: pointer; border: 1px solid rgba(255,255,255,.12); background: rgba(15,19,26,.78); color: var(--text); border-radius: 8px; padding: 5px 9px; font-size: 12px; backdrop-filter: blur(8px); }
+.icon-btn:hover, .icon-btn.active { border-color: var(--accent); background: rgba(91,140,255,.22); }
+canvas#view { width: 100%; height: 100%; display: block; cursor: grab; }
+canvas#view:active { cursor: grabbing; }
+.subtitle { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: min(82%, 640px); padding: 10px 18px; border-radius: 14px; background: rgba(12,16,23,.82); border: 1px solid rgba(255,255,255,.12); color: #fff; font-size: 15px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .22s; }
+.subtitle.show { opacity: 1; }
+.dock { display: flex; flex-direction: column; height: 100%; background: var(--panel); border-left: 1px solid var(--border); overflow: hidden; }
+.dock-head { padding: 10px 14px 8px; border-bottom: 1px solid var(--border); }
+.subtabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: rgba(0,0,0,.15); }
+.subtab-btn { cursor: pointer; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 8px; padding: 6px; font-size: 12px; }
+.subtab-btn.active { background: var(--accent-soft); border-color: rgba(91,140,255,.45); color: #fff; }
+.subtab-pane { display: none; flex: 1; overflow-y: auto; padding: 12px 14px 20px; }
+.subtab-pane.active { display: block; }
+.gaze-pad { position: relative; width: 100%; height: 88px; border-radius: 10px; border: 1px solid var(--border); background: radial-gradient(circle at 50% 50%, #243047 0%, #111620 80%); cursor: crosshair; }
+.gaze-cross-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255,255,255,.1); }
+.gaze-cross-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.1); }
+.gaze-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(91,140,255,.25); left: 50%; top: 50%; pointer-events: none; }
+.slider-item { display: grid; grid-template-columns: 124px 1fr 44px; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 11px; }
+.slider-item .pid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c7d1e3; }
+.slider-item .val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.toggle-row { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.toggle-row label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+@media (max-width: 960px) {
+  .studio-layout, .agent-layout, .preview-layout { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="nav">
+    <div class="brand">Live2D Generator Studio <span class="brand-badge">DSH-Free · LLM Semantic</span></div>
+    <div class="nav-tabs">
+      <button class="nav-btn active" data-view="studio">🎨 角色生图与自动制作</button>
+      <button class="nav-btn" data-view="preview">✨ Live2D 预览与语义控制</button>
+    </div>
+    <div class="nav-right">
+      <span id="globalDot" class="dot"></span>
+      <span id="globalStatus">初始化中…</span>
+    </div>
+  </header>
+
+  <!-- ==================== VIEW 1: GENERATION STUDIO ==================== -->
+  <section id="view-studio" class="view active">
+    <div class="studio-layout">
+      <aside class="studio-left">
+        <div class="sec card">
+          <div class="sec-title">
+            <span>0. 环境与内置 Agent API Key 配置（.env）</span>
+            <span id="envKeyBadge" class="badge warn">检测中…</span>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
+            已取消 DSH 依赖，放行后由网页自带后台 Agent 自动质检并衔接绑定；请在此或在项目根目录 <code>.env</code> 中填写你自己的 API Key（仅保存在本地，不提交 Git）。
+          </div>
+          <details id="envDrawer">
+            <summary style="cursor:pointer;font-size:12px;color:#9fc0ff;">展开 / 修改 API Key 与 HF Token</summary>
+            <div style="margin-top:8px;">
+              <div class="row"><label>Agent 地址</label><input id="envApiBase" type="text" placeholder="https://api.deepseek.com/v1"></div>
+              <div class="row"><label>Agent 模型</label><input id="envApiModel" type="text" placeholder="deepseek-chat"></div>
+              <div class="row"><label>API Key</label><input id="envApiKey" type="password" placeholder="留空保持当前已保存 Key"></div>
+              <div class="row"><label>HF Token</label><input id="envHfToken" type="password" placeholder="可选：私有 HF Space / Inference"></div>
+              <button id="btnSaveEnv" class="btn primary" style="width:100%;">保存至本地 .env</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title"><span>1. 选择生成模式</span><span id="gateModeBadge" class="badge ok">小白零配置直通</span></div>
+          <div class="mode-cards">
+            <div class="mode-card active" data-gen-mode="default">
+              <div class="t">🌟 小白默认（单图直出）</div>
+              <div class="d">上传 1 张图，默认 Qwen 正面化直通拆层与 Live2D</div>
+            </div>
+            <div class="mode-card" data-gen-mode="img2img">
+              <div class="t">🖼️ 自定义 · 图生图</div>
+              <div class="d">接任意本机/HF 模型参考生图，出图后拦截待你确认</div>
+            </div>
+            <div class="mode-card" data-gen-mode="text2img">
+              <div class="t">✨ 自定义 · 自行设计</div>
+              <div class="d">无需参考图，写提示词从零设计角色，满意再放行</div>
+            </div>
+            <div class="mode-card" data-gen-mode="direct">
+              <div class="t">📥 导入已有正面立绘</div>
+              <div class="d">跳过生图，直接导入现成正面全身立绘确认后拆层</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec card">
+          <div class="sec-title">
+            <span>2. 生图模型配置（本机 / HF 任意模型）</span>
+            <button id="btnToggleProviderJson" class="btn" style="padding:3px 7px;font-size:11px;">编辑配置 JSON</button>
+          </div>
+          <div class="row">
+            <label>模型预设</label>
+            <select id="providerSelect"></select>
+          </div>
+          <div id="providerSummary" style="font-size:11px;color:var(--muted);margin-bottom:6px;"></div>
+          <div id="providerJsonWrap" style="display:none;margin-top:8px;">
+            <textarea id="providerJsonEditor" rows="8" class="code"></textarea>
+            <div class="row" style="margin-top:6px;margin-bottom:0;">
+              <button id="btnSaveProviders" class="btn primary" style="flex:1;">保存到 config/gen_providers.json</button>
+            </div>
+          </div>
+          <div class="toggle-row" style="margin-top:6px;">
+            <label><input id="chkHfZeroGpu" type="checkbox"> 使用 HF Space 远端 GPU（默认走本机 GPU，防止误耗 ZeroGPU 额度）</label>
+          </div>
+        </div>
+
+        <div class="sec card">
+          <div class="sec-title"><span>3. 输入素材与角色设定</span></div>
+          <div class="row">
+            <label>项目名称</label>
+            <input id="inpProject" type="text" placeholder="留空自动生成，如 girl_01">
+          </div>
+          <div id="refUploadWrap" style="margin-bottom:8px;">
+            <div id="dropzone" class="dropzone">
+              <div id="dropzoneHint">点击或拖拽上传角色参考图（PNG / JPG / WEBP）</div>
+              <input id="fileInput" type="file" accept="image/*" style="display:none;">
+              <img id="uploadPreview" style="display:none;" alt="参考图预览">
+            </div>
+          </div>
+          <div id="promptWrap" style="margin-bottom:8px;">
+            <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">角色设计提示词（自行设计必填 / 图生图可选补充）</label>
+            <textarea id="inpDesignPrompt" rows="3" placeholder="例如：银发蓝瞳双马尾水手服美少女，头戴蝴蝶结发饰，清透日系赛璐璐画风，正面全身自然站立"></textarea>
+          </div>
+          <div class="row">
+            <label>输出画幅</label>
+            <select id="selCanvas">
+              <option value="">自动估算（推荐图生图）</option>
+              <option value="960x1664">960 × 1664（标准竖版全身）</option>
+              <option value="1024x1536">1024 × 1536（2:3 竖版）</option>
+              <option value="1024x1024">1024 × 1024（方形半身）</option>
+            </select>
+          </div>
+          <button id="btnStartGen" class="btn primary" style="width:100%;padding:9px;font-size:13px;">🚀 创建项目并开始生图</button>
+        </div>
+
+        <div class="sec">
+          <div class="sec-title"><span>已有项目切换</span><button id="btnRefreshProjects" class="btn" style="padding:3px 7px;font-size:11px;">刷新</button></div>
+          <select id="existingProjectSelect"></select>
+        </div>
+      </aside>
+
+      <main class="studio-right">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <span style="font-size:15px;font-weight:600;" id="curProjTitle">当前未选择项目</span>
+            <span id="curProjBadges" style="margin-left:8px;"></span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="btnRunSplit" class="btn" disabled>🚀 启动后台自动拆层质检与绑定</button>
+            <button id="btnJumpPreview" class="btn">✨ 前往 Live2D 预览</button>
+          </div>
+        </div>
+
+        <!-- Pre-Split User Approval Gate Banner -->
+        <div id="gatePanel" class="gate-banner" style="display:none;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <div>
+              <strong id="gateTitle">⏸️ 自定义模式生图拦截：请检查生成立绘后再放行</strong>
+              <div id="gateSub" style="font-size:12px;color:var(--muted);margin-top:2px;">放行后将直接由内置后台 Agent 自动接管：SeeThrough 拆层 → 质检与返工修复 → PSD 与绑定流程（完全脱离 DSH）。</div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button id="btnApproveAndSplit" class="btn ok">✅ 满意，放行并自动完成拆层与绑定</button>
+              <button id="btnApproveOnly" class="btn">仅放行暂不运行</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;">
+            <input id="inpReviseNotes" type="text" placeholder="不满意？写修改意见（如：眼睛再大一点、双臂自然下垂）">
+            <input id="inpRevisePrefix" type="text" placeholder="可选：追加到提示词开头的修正句">
+            <button id="btnReviseGen" class="btn warn">✏️ 继续修图 (生成下一版)</button>
+          </div>
+        </div>
+
+        <!-- Embedded Background Agent Pipeline Progress -->
+        <div id="autoPipeBar" class="card" style="display:none;">
+          <div class="sec-title" style="margin-bottom:6px;"><span>内置后台 Agent 自动管线进度（脱离 DSH）</span><span id="pipePhaseBadge" class="badge accent">就绪</span></div>
+          <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;"></div>
+        </div>
+
+        <!-- Reference vs Generated Comparison -->
+        <div class="compare-grid">
+          <div class="img-box">
+            <div class="img-box-head"><span>原始参考图 (Reference)</span><span id="refMeta">—</span></div>
+            <div class="img-box-body" id="refBoxBody"><div class="empty-hint">上传参考图后在此显示（自行设计 text2img 模式无需参考图）</div></div>
+          </div>
+          <div class="img-box">
+            <div class="img-box-head"><span id="genBoxLabel">生成正面立绘 (Generated)</span><span id="genMeta">—</span></div>
+            <div class="img-box-body" id="genBoxBody"><div class="empty-hint">点击左侧「创建项目并开始生图」或选择已有项目查看生成图</div></div>
+          </div>
+        </div>
+
+        <!-- Attempt history strip -->
+        <div>
+          <div class="sec-title"><span>历史尝试版本（点击切换对照）</span></div>
+          <div id="attemptStrip" class="attempt-strip"><div style="color:var(--muted);font-size:12px;">暂无历史出图记录</div></div>
+        </div>
+
+        <!-- Live Execution Logs -->
+        <div>
+          <div class="sec-title"><span>实时执行日志</span><span id="jobStatusBadge" class="badge">空闲</span></div>
+          <div id="studioLog" class="log-box">就绪。小白用户上传 1 张图即可默认直出；自定义模式生图后会自动拦截，确认满意再放行拆层。</div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== VIEW 2: LIVE2D PREVIEW & LLM SEMANTIC ==================== -->
+  <section id="view-preview" class="view">
+    <div class="preview-layout">
+      <div id="stageWrap" class="stage-wrap">
+        <div class="topbar">
+          <div class="pill"><span id="statusDot" class="dot"></span><span id="statusText">等待加载 Live2D 模型…</span></div>
+          <div class="toolbar-btns">
+            <select id="modelSelect" style="width:210px;padding:4px 8px;background:rgba(15,19,26,.85);"></select>
+            <button class="icon-btn active" data-bg="">暗色</button>
+            <button class="icon-btn" data-bg="bg-checker">透明</button>
+            <button class="icon-btn" data-bg="bg-light">浅灰</button>
+            <button class="icon-btn" data-bg="bg-green">绿幕</button>
+            <button id="btnMouseTrackTop" class="icon-btn active" title="开启/关闭鼠标追踪（视线+转头+轻度身体跟随）">🎯 鼠标追踪</button>
+            <button id="btnResetView" class="icon-btn">重置视角</button>
+          </div>
+        </div>
+        <canvas id="view"></canvas>
+        <div id="subtitle" class="subtitle"></div>
+      </div>
+
+      <aside class="dock">
+        <div class="dock-head">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong id="modelTitle" style="font-size:14px;">Live2D Semantic Studio</strong>
+            <button id="btnResetPose" class="btn" style="padding:4px 8px;font-size:11px;">归中</button>
+          </div>
+          <div style="color:var(--muted);font-size:11px;margin-top:2px;">官方 Cubism WebGL2 · LLM 语义感知表情与动作驱动</div>
+        </div>
+
+        <div class="subtabs">
+          <button class="subtab-btn active" data-subtab="semantic">语义控制</button>
+          <button class="subtab-btn" data-subtab="motions">预置动作</button>
+          <button class="subtab-btn" data-subtab="params">表情/参数</button>
+        </div>
+
+        <div id="subtab-semantic" class="subtab-pane active">
+          <div class="sec">
+            <div class="sec-title"><span>情绪语义预设</span><span id="activeEmotionBadge" style="color:var(--accent)">neutral</span></div>
+            <div id="emotionGrid" class="chip-grid"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><span>语义微动作</span></div>
+            <div id="gestureGrid" class="chip-grid"></div>
+          </div>
+          <div class="sec card">
+            <div class="row">
+              <label>情绪强度</label>
+              <input id="intensitySlider" type="range" min="0" max="1" step="0.05" value="0.9">
+              <span id="intensityVal" style="width:32px;text-align:right">0.90</span>
+            </div>
+            <div class="row" style="margin-bottom:4px;">
+              <label>视线焦点</label>
+              <span id="gazeVal" style="color:var(--muted);font-size:11px;">[0.00, 0.00]</span>
+              <button id="btnCenterGaze" class="btn" style="margin-left:auto;padding:3px 7px;font-size:11px;">居中</button>
+            </div>
+            <div id="gazePad" class="gaze-pad">
+              <div class="gaze-cross-h"></div>
+              <div class="gaze-cross-v"></div>
+              <div id="gazeDot" class="gaze-dot"></div>
+            </div>
+            <div class="row" style="margin-top:8px;margin-bottom:4px;">
+              <label title="鼠标前侧键推近(斗鸡眼) / 后侧键拉远，也可拖动滑条或按 [ / ]">焦距深度</label>
+              <input id="focusSlider" type="range" min="0" max="1" step="0.01" value="0">
+              <span id="focusVal" style="width:74px;text-align:right;font-size:11px;color:var(--muted);">远景 0%</span>
+            </div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">💡 鼠标前/后侧键（或 <code>[</code> / <code>]</code>）实时调节注视深浅，推至极限触发近距斗鸡眼</div>
+            <div class="toggle-row" style="margin-top:6px;">
+              <label><input id="chkMouseTrack" type="checkbox" checked> 鼠标追踪</label>
+              <label><input id="chkSpeaking" type="checkbox"> 对话口型</label>
+              <label><input id="chkAutoBlink" type="checkbox" checked> 自动眨眼</label>
+              <label><input id="chkBreath" type="checkbox" checked> 自动呼吸</label>
+              <label><input id="chkPhysics" type="checkbox" checked> 物理模拟</label>
+            </div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><span>LLM 对话 / 语义 JSON 驱动测试</span></div>
+            <textarea id="semanticInput" rows="3" placeholder="输入自然语言（例如：诶？！真的吗，好害羞啊…）或粘贴语义 JSON"></textarea>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button id="btnSendSemantic" class="btn primary" style="flex:1;">解析并驱动角色</button>
+              <button id="btnCopyApi" class="btn">复制 API</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="subtab-motions" class="subtab-pane">
+          <div class="sec">
+            <div class="sec-title"><span>预置巡检与语义轮播</span></div>
+            <div id="sequenceList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><span>模型自带 Motion3 文件</span></div>
+            <div id="motionList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          </div>
+          <div class="sec card">
+            <div class="row">
+              <button id="btnTogglePlay" class="btn primary">播放 / 暂停</button>
+              <button id="btnStopMotion" class="btn">停止动作</button>
+              <span id="motionTime" style="margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums;">0.00s</span>
+            </div>
+            <input id="motionProgress" type="range" min="0" max="1" step="0.002" value="0" disabled style="width:100%;">
+          </div>
+        </div>
+
+        <div id="subtab-params" class="subtab-pane">
+          <div class="sec">
+            <div class="sec-title"><span>Cubism 表情文件 (.exp3.json)</span></div>
+            <div id="expGrid" class="chip-grid"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><span>实时参数微调</span><button id="btnClearOverrides" class="btn" style="padding:3px 7px;font-size:11px;">清除手动覆盖</button></div>
+            <div id="paramSliders"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</div>
+
+<script src="/core.js"></script>
+<script src="/framework.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const studioState = {
+  genMode: 'default',
+  uploadedPath: null,
+  providersConfig: null,
+  activeProject: null,
+  activeJobId: null,
+  chatHistory: [],
+  previewInitialized: false,
+  previewLoaded: false,
+};
+
+function switchView(name) {
+  $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+  if (name === 'preview' && !studioState.previewInitialized) {
+    initPreview().catch(err => {
+      $('#statusText').textContent = '预览加载失败: ' + err.message;
+      window.__previewError = String(err);
+    });
+  }
+}
+$$('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
+$('#btnJumpPreview').onclick = () => switchView('preview');
+
+/* ==================== STUDIO UI LOGIC ==================== */
+function updateModeUI() {
+  const mode = studioState.genMode;
+  $$('.mode-card').forEach(c => c.classList.toggle('active', c.dataset.genMode === mode));
+  const isCustom = mode !== 'default' || ($('#providerSelect').value && $('#providerSelect').value !== 'qwen-default');
+  const badge = $('#gateModeBadge');
+  badge.className = 'badge ' + (isCustom ? 'warn' : 'ok');
+  badge.textContent = isCustom ? '自定义模式 · 出图后拦截待确认' : '小白默认 · 单图直通';
+  $('#refUploadWrap').style.display = mode === 'text2img' ? 'none' : 'block';
+  $('#promptWrap').style.display = mode === 'direct' ? 'none' : 'block';
+  if (mode === 'text2img' && !$('#selCanvas').value) $('#selCanvas').value = '960x1664';
+}
+$$('.mode-card').forEach(card => {
+  card.onclick = () => {
+    studioState.genMode = card.dataset.genMode;
+    if (studioState.genMode === 'direct') $('#providerSelect').value = 'qwen-default';
+    updateModeUI();
+  };
+});
+
+async function loadProviders() {
+  const res = await fetch('/api/studio/providers').then(r => r.json());
+  studioState.providersConfig = res.config;
+  const sel = $('#providerSelect');
+  sel.innerHTML = '';
+  for (const [name, spec] of Object.entries(res.config.providers || {})) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = `${name} (${spec.type})`;
+    sel.append(opt);
+  }
+  $('#providerJsonEditor').value = JSON.stringify(res.config, null, 2);
+  updateProviderSummary();
+}
+function updateProviderSummary() {
+  const name = $('#providerSelect').value;
+  const spec = studioState.providersConfig?.providers?.[name];
+  if (!spec) { $('#providerSummary').textContent = ''; return; }
+  const extra = spec.url || spec.model_id || spec.model_path || spec.base_url || spec.description || '';
+  $('#providerSummary').textContent = `类型: ${spec.type}` + (extra ? ` · ${extra}` : '');
+  updateModeUI();
+}
+$('#providerSelect').onchange = updateProviderSummary;
+$('#btnToggleProviderJson').onclick = () => {
+  const w = $('#providerJsonWrap');
+  w.style.display = w.style.display === 'none' ? 'block' : 'none';
+};
+$('#btnSaveProviders').onclick = async () => {
+  try {
+    const parsed = JSON.parse($('#providerJsonEditor').value);
+    const res = await fetch('/api/studio/providers', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ config: parsed }),
+    }).then(r => r.json());
+    if (!res.ok) throw Error(res.error);
+    await loadProviders();
+    appendStudioLog('已保存自定义模型配置至 ' + res.config_file);
+  } catch (e) { appendStudioLog('保存配置失败: ' + e.message); }
+};
+
+function appendStudioLog(line) {
+  const el = $('#studioLog');
+  el.textContent += (el.textContent ? '\n' : '') + line;
+  el.scrollTop = el.scrollHeight;
+}
+
+// File upload
+const dropzone = $('#dropzone'), fileInput = $('#fileInput');
+dropzone.onclick = () => fileInput.click();
+dropzone.ondragover = e => { e.preventDefault(); dropzone.classList.add('drag'); };
+dropzone.ondragleave = () => dropzone.classList.remove('drag');
+dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove('drag'); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+fileInput.onchange = () => { if (fileInput.files[0]) uploadFile(fileInput.files[0]); };
+
+async function uploadFile(file) {
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const dataUrl = reader.result;
+    $('#uploadPreview').src = dataUrl;
+    $('#uploadPreview').style.display = 'block';
+    $('#dropzoneHint').textContent = `已选择：${file.name}`;
+    const res = await fetch('/api/studio/upload', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: file.name, data_url: dataUrl }),
+    }).then(r => r.json());
+    if (res.ok) {
+      studioState.uploadedPath = res.path;
+      $('#refBoxBody').innerHTML = `<img src="${dataUrl}" alt="参考图">`;
+      $('#refMeta').textContent = file.name;
+      appendStudioLog(`已上传参考图: ${file.name} (${Math.round(res.bytes / 1024)} KB)`);
+    } else {
+      appendStudioLog('上传失败: ' + res.error);
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+async function refreshProjects(selectName = null) {
+  const res = await fetch('/api/studio/projects').then(r => r.json());
+  const sel = $('#existingProjectSelect');
+  sel.innerHTML = '<option value="">-- 选择已有项目查看 / 审查 --</option>';
+  for (const p of (res.projects || [])) {
+    const opt = document.createElement('option');
+    opt.value = p.project;
+    const tag = p.waiting_user_approval ? '⏸ 待放行' : (p.split_completed ? '✅ 已拆层' : `a0${p.current_attempt}`);
+    opt.textContent = `${p.project} [${p.gen_mode} · ${p.provider} · ${tag}]`;
+    sel.append(opt);
+  }
+  if (selectName) {
+    sel.value = selectName;
+    await loadProjectStatus(selectName);
+  } else if (!studioState.activeProject && res.projects?.length) {
+    sel.value = res.projects[0].project;
+    await loadProjectStatus(res.projects[0].project);
+  }
+}
+$('#btnRefreshProjects').onclick = () => refreshProjects(studioState.activeProject);
+$('#existingProjectSelect').onchange = e => { if (e.target.value) loadProjectStatus(e.target.value); };
+
+function renderAttemptImage(att) {
+  if (!att) {
+    $('#genBoxBody').innerHTML = '<div class="empty-hint">尚未生成立绘</div>';
+    $('#genMeta').textContent = '—';
+    return;
+  }
+  $('#genBoxBody').innerHTML = `<img src="/ws/${att.image_rel}?t=${Date.now()}" alt="${att.dir}">`;
+  $('#genBoxLabel').textContent = `生成正面立绘 (${att.dir})`;
+  $('#genMeta').textContent = `${att.backend || ''} · ${att.canvas ? att.canvas.join('×') : ''}`;
+  $$('.attempt-thumb').forEach(el => el.classList.toggle('active', el.dataset.dir === att.dir));
+}
+
+async function loadProjectStatus(project) {
+  const st = await fetch('/api/studio/project?name=' + encodeURIComponent(project)).then(r => r.json());
+  if (!st.exists) return;
+  studioState.activeProject = project;
+  $('#curProjTitle').textContent = project;
+  const badges = [
+    `<span class="badge accent">${st.gen_mode}</span>`,
+    `<span class="badge">${st.provider}</span>`,
+    st.waiting_user_approval ? `<span class="badge warn">⏸ 等待用户确认放行</span>` :
+      (st.user_approved ? `<span class="badge ok">✅ 用户已放行</span>` : ''),
+    st.split_completed ? `<span class="badge ok">🧩 已完成 SeeThrough 拆层</span>` : '',
+  ].filter(Boolean).join(' ');
+  $('#curProjBadges').innerHTML = badges;
+
+  if (st.reference_rel) {
+    $('#refBoxBody').innerHTML = `<img src="/ws/${st.reference_rel}?t=${Date.now()}" alt="参考图">`;
+    $('#refMeta').textContent = st.canvas ? st.canvas.join('×') : '';
+  } else {
+    $('#refBoxBody').innerHTML = '<div class="empty-hint">本模式无参考图（自行设计 text2img）</div>';
+    $('#refMeta').textContent = 'text2img';
+  }
+
+  const strip = $('#attemptStrip');
+  strip.innerHTML = '';
+  if (st.attempts && st.attempts.length) {
+    for (const att of st.attempts) {
+      const d = document.createElement('div');
+      d.className = 'attempt-thumb';
+      d.dataset.dir = att.dir;
+      d.innerHTML = `<img src="/ws/${att.image_rel}?t=${Date.now()}" alt="${att.dir}"><div style="font-size:11px;margin-top:3px;">${att.dir}</div>`;
+      d.onclick = () => renderAttemptImage(att);
+      strip.append(d);
+    }
+    renderAttemptImage(st.attempts[st.attempts.length - 1]);
+  } else {
+    strip.innerHTML = '<div style="color:var(--muted);font-size:12px;">暂无历史出图记录</div>';
+    renderAttemptImage(null);
+  }
+
+  const gate = $('#gatePanel');
+  if (st.attempts?.length) {
+    gate.style.display = 'block';
+    if (st.waiting_user_approval) {
+      gate.className = 'gate-banner';
+      $('#gateTitle').textContent = `⏸️ 自定义模式生图拦截（当前 ${st.attempts[st.attempts.length - 1].dir}）：请确认满意后再放行拆层`;
+      $('#btnRunSplit').disabled = true;
+    } else {
+      gate.className = 'gate-banner approved';
+      $('#gateTitle').textContent = st.user_approved ? '✅ 已获得用户确认放行，可执行 SeeThrough 拆层（不满意仍可继续修图）' : '✅ 小白默认模式：可直接执行拆层，或随时填写意见继续修图';
+      $('#btnRunSplit').disabled = false;
+    }
+  } else {
+    gate.style.display = 'none';
+    $('#btnRunSplit').disabled = true;
+  }
+}
+
+async function pollJob(jobId, project) {
+  studioState.activeJobId = jobId;
+  $('#jobStatusBadge').className = 'badge warn';
+  $('#jobStatusBadge').textContent = '运行中: ' + jobId;
+  while (true) {
+    const j = await fetch('/api/studio/job?id=' + encodeURIComponent(jobId)).then(r => r.json());
+    if (j.steps && j.steps.length) {
+      $('#autoPipeBar').style.display = 'block';
+      $('#pipePhaseBadge').textContent = j.status === 'running' ? ('执行中: ' + j.phase) : j.status;
+      $('#pipeStepsRow').innerHTML = j.steps.map(s => {
+        const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'warn' : (s.status === 'failed' ? 'warn' : ''));
+        const icon = s.status === 'done' ? '✅' : (s.status === 'running' ? '⏳' : (s.status === 'failed' ? '❌' : '○'));
+        return `<div class="badge ${cls}" style="justify-content:center;padding:6px 8px;">${icon} ${s.label}</div>`;
+      }).join('');
+    }
+    if (j.logs) {
+      $('#studioLog').textContent = j.logs.join('\n');
+      $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
+    }
+    if (j.status !== 'running') {
+      $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : 'warn');
+      $('#jobStatusBadge').textContent = j.status === 'completed' ? '已完成' : '失败';
+      await refreshProjects(project);
+      await loadModelList();
+      break;
+    }
+    await new Promise(r => setTimeout(r, 1200));
+  }
+}
+
+$('#btnStartGen').onclick = async () => {
+  const payload = {
+    project: $('#inpProject').value.trim(),
+    gen_mode: studioState.genMode,
+    provider: $('#providerSelect').value,
+    input_path: studioState.uploadedPath,
+    design_prompt: $('#inpDesignPrompt').value.trim(),
+    canvas: $('#selCanvas').value,
+    use_hf_zerogpu: $('#chkHfZeroGpu').checked,
+  };
+  $('#studioLog').textContent = '正在创建项目并提交生图任务…';
+  const res = await fetch('/api/studio/create_generate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).then(r => r.json());
+  if (!res.ok) {
+    appendStudioLog('启动失败: ' + res.error);
+    return;
+  }
+  appendStudioLog(`已创建项目 ${res.project}，启动生图任务 ${res.job_id}`);
+  pollJob(res.job_id, res.project);
+};
+
+$('#btnApproveOnly').onclick = async () => {
+  if (!studioState.activeProject) return;
+  const res = await fetch('/api/studio/approve', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: false }),
+  }).then(r => r.json());
+  appendStudioLog(res.ok ? '✅ 已放行拆层！' : ('放行失败: ' + res.error));
+  await loadProjectStatus(studioState.activeProject);
+};
+
+$('#btnApproveAndSplit').onclick = async () => {
+  if (!studioState.activeProject) return;
+  const res = await fetch('/api/studio/approve', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: studioState.activeProject, auto_pipeline: true, use_hf_zerogpu: $('#chkHfZeroGpu').checked }),
+  }).then(r => r.json());
+  if (!res.ok) { appendStudioLog('操作失败: ' + res.error); return; }
+  appendStudioLog('✅ 已放行，内置后台 Agent 自动接管拆层质检与绑定：' + res.job_id);
+  pollJob(res.job_id, studioState.activeProject);
+};
+
+$('#btnReviseGen').onclick = async () => {
+  if (!studioState.activeProject) return;
+  const notes = $('#inpReviseNotes').value.trim();
+  if (!notes) { appendStudioLog('请先输入修改意见后再继续修图。'); return; }
+  const res = await fetch('/api/studio/revise', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      project: studioState.activeProject,
+      notes,
+      prefix: $('#inpRevisePrefix').value.trim() || (notes + '，'),
+      use_hf_zerogpu: $('#chkHfZeroGpu').checked,
+    }),
+  }).then(r => r.json());
+  if (!res.ok) { appendStudioLog('修图启动失败: ' + res.error); return; }
+  $('#inpReviseNotes').value = '';
+  $('#inpRevisePrefix').value = '';
+  appendStudioLog('✏️ 已递增版本并开始重新生图：' + res.job_id);
+  pollJob(res.job_id, studioState.activeProject);
+};
+
+$('#btnRunSplit').onclick = async () => {
+  if (!studioState.activeProject) return;
+  const res = await fetch('/api/studio/split', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: studioState.activeProject, use_hf_zerogpu: $('#chkHfZeroGpu').checked }),
+  }).then(r => r.json());
+  if (!res.ok) { appendStudioLog('拆层启动失败: ' + res.error); return; }
+  pollJob(res.job_id, studioState.activeProject);
+};
+
+/* ==================== LIVE2D PREVIEW & LLM SEMANTIC ==================== */
+async function loadModelList() {
+  const res = await fetch('/api/studio/models').then(r => r.json());
+  const sel = $('#modelSelect');
+  sel.innerHTML = '';
+  for (const m of (res.models || [])) {
+    const opt = document.createElement('option');
+    opt.value = m.path;
+    opt.textContent = m.label;
+    if (m.path === res.active) opt.selected = true;
+    sel.append(opt);
+  }
+}
+$('#modelSelect').onchange = async e => {
+  if (!e.target.value) return;
+  const res = await fetch('/api/studio/select_model', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: e.target.value }),
+  }).then(r => r.json());
+  if (res.ok) location.hash = 'preview', location.reload();
+};
+
+async function initPreview() {
+  studioState.previewInitialized = true;
+  const [metadata, presets] = await Promise.all([
+    fetch('/model.json').then(r => r.json()),
+    fetch('/api/presets').then(r => r.ok ? r.json() : { llm_semantic_presets: {}, preview_sequences: [], available_motions: [] }),
+  ]);
+  if (!metadata.FileReferences?.Moc) {
+    $('#statusText').textContent = '当前尚未选择已导出的 Live2D 模型';
+    return;
+  }
+  $('#modelTitle').textContent = metadata.FileReferences.Moc.replace(/\.moc3$/i, '');
+
+  const fetchBuffer = async name => {
+    const r = await fetch('/sdk/' + name);
+    if (!r.ok) throw Error(name + ' ' + r.status);
+    return r.arrayBuffer();
+  };
+
+  const FW = req('live2dcubismframework').CubismFramework;
+  if (!FW.isStarted()) { FW.startUp(); FW.initialize(256 * 1024 * 1024); }
+
+  const canvas = $('#view');
+  const initRect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(512, Math.round((initRect.width || 800) * Math.min(window.devicePixelRatio || 1, 2)));
+  canvas.height = Math.max(512, Math.round((initRect.height || 800) * Math.min(window.devicePixelRatio || 1, 2)));
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+  if (!gl) throw Error('WebGL2 unavailable');
+
+  const moc = req('model/cubismmoc').CubismMoc.create(await fetchBuffer(metadata.FileReferences.Moc));
+  const model = moc.createModel();
+  const renderer = new (req('rendering/cubismrenderer_webgl').CubismRenderer_WebGL)();
+  renderer.initialize(model);
+  renderer.setRenderTargetSize(canvas.width, canvas.height);
+  renderer.startUp(gl);
+  renderer.setIsPremultipliedAlpha(true);
+
+  const shader = req('rendering/cubismshader_webgl').CubismShaderManager_WebGL.getInstance().getShader(gl);
+  shader.setShaderPath('/shaders/');
+  shader.generateShaders();
+  for (let i = 0; !shader._isShaderLoaded && i < 250; i++) await new Promise(r => setTimeout(r, 50));
+  if (!shader._isShaderLoaded) throw Error('Shaders unavailable');
+
+  for (const [i, name] of (metadata.FileReferences.Textures || []).entries()) {
+    const image = await createImageBitmap(new Blob([await fetchBuffer(name)]), { premultiplyAlpha: 'premultiply' });
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    renderer.bindTexture(i, tex);
+    image.close();
+  }
+
+  let physics = null;
+  if (metadata.FileReferences.Physics) {
+    try {
+      const buf = await fetchBuffer(metadata.FileReferences.Physics);
+      physics = req('physics/cubismphysics').CubismPhysics.create(buf, buf.byteLength);
+      if (physics) physics.stabilization(model);
+    } catch (e) {}
+  }
+
+  const QueueClass = req('motion/cubismmotionqueuemanager').CubismMotionQueueManager;
+  const ExpClass = req('motion/cubismexpressionmotion').CubismExpressionMotion;
+  const MotionClass = req('motion/cubismmotion').CubismMotion;
+  const groupIds = name => ((metadata.Groups || []).find(x => x.Name === name)?.Ids || []).map(id => FW.getIdManager().getId(id));
+
+  const expCache = new Map();
+  for (const entry of (metadata.FileReferences.Expressions || [])) {
+    try { expCache.set(entry.Name, await fetchBuffer(entry.File)); } catch (e) {}
+  }
+  const expQueue = new QueueClass();
+  let activeExpName = null;
+  function applyExpression(name) {
+    activeExpName = name || null;
+    expQueue.stopAllMotions();
+    if (name && expCache.has(name)) {
+      const buf = expCache.get(name);
+      const motion = ExpClass.create(buf, buf.byteLength);
+      if (motion) expQueue.startMotion(motion, false, 0);
+    }
+    $$('#expGrid .chip').forEach(el => el.classList.toggle('active', el.dataset.exp === (name || '')));
+  }
+
+  const core = model.getModel(), p = core.parameters, ids = Array.from(p.ids);
+  const d = core.drawables, dIds = Array.from(d.ids);
+  const idxMap = new Map(ids.map((id, i) => [id, i]));
+  const dims = core.canvasinfo, unit = dims.PixelsPerUnit, cw = dims.CanvasWidth, ch = dims.CanvasHeight;
+  const ox = dims.CanvasOriginX ?? cw / 2, oy = dims.CanvasOriginY ?? ch / 2;
+
+  // Auto-discover left/right iris drawables for true 3D binocular vergence (depth focus / cross-eye)
+  model.update();
+  const irisMeshes = [];
+  for (let i = 0; i < d.count; i++) {
+    const nm = dIds[i] || '';
+    if (/iris|eyeball/i.test(nm) && !/white|sclera/i.test(nm) && d.vertexPositions[i]?.length >= 6) {
+      const vp = d.vertexPositions[i];
+      let sx = 0, sy = 0, minX = Infinity, maxX = -Infinity;
+      const n = vp.length / 2;
+      for (let k = 0; k < vp.length; k += 2) { sx += vp[k]; sy += vp[k + 1]; if (vp[k] < minX) minX = vp[k]; if (vp[k] > maxX) maxX = vp[k]; }
+      irisMeshes.push({ index: i, id: nm, cx: sx / n, cy: sy / n, w: maxX - minX });
+    }
+  }
+  irisMeshes.sort((a, b) => a.cx - b.cx);
+  // viewerLeftIris sits at smaller X (inward = +axis toward viewer-right); viewerRightIris sits at larger X (inward = -axis)
+  const viewerLeftIris = irisMeshes.length >= 2 ? irisMeshes[0] : null;
+  const viewerRightIris = irisMeshes.length >= 2 ? irisMeshes[irisMeshes.length - 1] : null;
+  // Measure sclera width for anatomically accurate cross-eye travel limit (stays clipped inside eye white)
+  let scleraSpan = viewerLeftIris ? viewerLeftIris.w * 1.45 : 0.04;
+  for (let i = 0; i < d.count; i++) {
+    const nm = dIds[i] || '';
+    if (/eye_?white|sclera/i.test(nm) && d.vertexPositions[i]?.length >= 6) {
+      const vp = d.vertexPositions[i];
+      let minX = Infinity, maxX = -Infinity;
+      for (let k = 0; k < vp.length; k += 2) { if (vp[k] < minX) minX = vp[k]; if (vp[k] > maxX) maxX = vp[k]; }
+      scleraSpan = Math.max(scleraSpan, maxX - minX);
+    }
+  }
+  const maxVergenceUnits = scleraSpan * 0.21;
+  const matrix = new (req('math/cubismmatrix44').CubismMatrix44)();
+  const view = { zoom: 1.0, panX: 0.0, panY: 0.0 };
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      renderer.setRenderTargetSize(w, h);
+    }
+  }
+  function updateMatrix() {
+    const ma = matrix.getArray(), aspect = canvas.width / Math.max(1, canvas.height);
+    const s = (1.88 * unit / Math.max(cw / aspect, ch)) * view.zoom;
+    ma[0] = s / aspect; ma[5] = s;
+    ma[12] = ((ox - cw / 2) * s / unit + view.panX) / aspect;
+    ma[13] = (ch / 2 - oy) * s / unit + view.panY;
+    renderer.setMvpMatrix(matrix);
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  let dragging = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    view.panX += (e.clientX - lastX) / Math.max(1, canvas.clientWidth) * 2.2;
+    view.panY -= (e.clientY - lastY) / Math.max(1, canvas.clientHeight) * 2.2;
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); view.zoom = clamp(view.zoom * (e.deltaY < 0 ? 1.08 : 0.92), 0.35, 5.0); }, { passive: false });
+  $('#btnResetView').onclick = () => { view.zoom = 1.0; view.panX = 0; view.panY = 0; };
+
+  $$('[data-bg]').forEach(btn => {
+    btn.onclick = () => {
+      $$('[data-bg]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      $('#stageWrap').className = 'stage-wrap ' + (btn.dataset.bg || '');
+    };
+  });
+  $$('.subtab-btn').forEach(btn => {
+    btn.onclick = () => {
+      $$('.subtab-btn').forEach(b => b.classList.remove('active'));
+      $$('.subtab-pane').forEach(pane => pane.classList.remove('active'));
+      btn.classList.add('active');
+      $('#subtab-' + btn.dataset.subtab).classList.add('active');
+    };
+  });
+
+  const semanticPresets = presets.llm_semantic_presets || {};
+  const state = {
+    emotion: 'neutral', action: null, intensity: 0.9, gaze: [0, 0],
+    mouseTrack: true, mouseTarget: [0, 0], mouseCur: [0, 0],
+    focusTarget: 0.0, focusCur: 0.0, sideHoldDir: 0,
+    speaking: false, autoBlink: true, breath: true, physics: true,
+    subtitleUntil: 0, speakUntil: 0, targetParams: {},
+    currentParams: Object.fromEntries(ids.map((id, i) => [id, p.defaultValues[i]])),
+    manualOverrides: {}, activeGesture: null, gestureStart: 0, gestureUntil: 0,
+    motionMode: null, motionPaused: false, motionTime: 0,
+  };
+  const motionQueue = new QueueClass();
+
+  function setSubtitle(text, sec = 3.5) {
+    const el = $('#subtitle');
+    if (text) { el.textContent = text; el.classList.add('show'); state.subtitleUntil = performance.now() / 1000 + sec; }
+    else { el.classList.remove('show'); state.subtitleUntil = 0; }
+  }
+  function stopMotion() {
+    motionQueue.stopAllMotions(); state.motionMode = null; state.motionPaused = false; state.motionTime = 0;
+    $('#motionProgress').value = 0; $('#motionTime').textContent = '0.00s'; updateStatusPill();
+  }
+  function updateStatusPill() {
+    $('#statusDot').classList.add('ready');
+    if (state.motionMode) $('#statusText').textContent = `播放动作: ${state.motionMode.label || state.motionMode.seq?.label}`;
+    else $('#statusText').textContent = `语义在线 · ${state.emotion} (${state.intensity.toFixed(2)})${state.action ? ' · ' + state.action : ''}`;
+  }
+  function syncGazePad() {
+    $('#gazeDot').style.left = ((state.gaze[0] + 1) * 50) + '%';
+    $('#gazeDot').style.top = ((1 - state.gaze[1]) * 50) + '%';
+    $('#gazeVal').textContent = `[${state.gaze[0].toFixed(2)}, ${state.gaze[1].toFixed(2)}]`;
+  }
+  function applyIntent(payload = {}) {
+    const now = performance.now() / 1000;
+    const emoKey = (payload.emotion && semanticPresets[payload.emotion]) ? payload.emotion : state.emotion;
+    const intensity = payload.intensity !== undefined ? clamp(Number(payload.intensity) || 0, 0, 1) : state.intensity;
+    const actionKey = (payload.action && payload.action !== 'none' && semanticPresets[payload.action]) ? payload.action : null;
+    state.emotion = emoKey; state.action = actionKey; state.intensity = intensity;
+    $('#intensitySlider').value = intensity; $('#intensityVal').textContent = intensity.toFixed(2);
+    $('#activeEmotionBadge').textContent = actionKey ? `${emoKey} + ${actionKey}` : emoKey;
+    if (!payload._fromReel && state.motionMode) stopMotion();
+
+    const basePreset = semanticPresets[emoKey] || {}, actionPreset = actionKey ? semanticPresets[actionKey] : null;
+    const merged = {};
+    for (const [k, v] of Object.entries(basePreset.params || {})) { const i = idxMap.get(k); if (i !== undefined) merged[k] = lerp(p.defaultValues[i], v, intensity); }
+    if (actionPreset) for (const [k, v] of Object.entries(actionPreset.params || {})) { const i = idxMap.get(k); if (i !== undefined) merged[k] = lerp(p.defaultValues[i], v, intensity); }
+    if (Array.isArray(payload.gaze) && payload.gaze.length === 2) { state.gaze = [clamp(Number(payload.gaze[0]) || 0, -1, 1), clamp(Number(payload.gaze[1]) || 0, -1, 1)]; syncGazePad(); }
+    else if (merged.ParamEyeBallX !== undefined || merged.ParamEyeBallY !== undefined) { state.gaze = [merged.ParamEyeBallX ?? 0, merged.ParamEyeBallY ?? 0]; syncGazePad(); }
+    if (payload.params) Object.assign(merged, payload.params);
+    state.targetParams = merged;
+    applyExpression(payload.expression !== undefined ? payload.expression : (actionPreset?.expression || basePreset.expression || null));
+    const gesture = actionPreset?.gesture || basePreset.gesture || null;
+    const dur = Number(payload.duration_sec) || actionPreset?.hold_sec || basePreset.hold_sec || 3.2;
+    state.activeGesture = gesture; state.gestureStart = now; state.gestureUntil = gesture ? now + dur : 0;
+    if (payload.speaking !== undefined) { state.speaking = !!payload.speaking; $('#chkSpeaking').checked = state.speaking; state.speakUntil = state.speaking && payload.duration_sec ? now + dur : 0; }
+    if (payload.text !== undefined) { setSubtitle(payload.text, Math.max(2.2, dur)); if (payload.text && payload.speaking === undefined) { state.speaking = true; $('#chkSpeaking').checked = true; state.speakUntil = now + Math.min(5, Math.max(1.6, payload.text.length * 0.14)); } }
+    $$('#emotionGrid .chip').forEach(el => el.classList.toggle('active', el.dataset.key === emoKey));
+    $$('#gestureGrid .chip').forEach(el => el.classList.toggle('active', el.dataset.key === (actionKey || '')));
+    updateStatusPill();
+    return getState();
+  }
+  async function playMotion3(file, label) {
+    stopMotion();
+    const buf = await fetchBuffer(file);
+    const raw = JSON.parse(new TextDecoder().decode(buf));
+    const motion = MotionClass.create(buf, buf.byteLength);
+    motion.setEffectIds(groupIds('EyeBlink'), groupIds('LipSync'));
+    motion.setLoop(raw.Meta?.Loop !== false);
+    motionQueue.startMotion(motion, false, 0);
+    state.motionMode = { kind: 'motion3', file, label: label || file, duration: raw.Meta?.Duration || 4.0 };
+    updateStatusPill();
+  }
+  function playSequence(seq) {
+    if (seq.kind === 'motion3') { playMotion3(seq.motion_file, seq.label); return; }
+    stopMotion();
+    state.motionMode = { kind: seq.kind, seq, stepIdx: -1, total: seq.steps.reduce((s, x) => s + (x.duration_sec || 1), 0) };
+    updateStatusPill();
+  }
+  function getState() {
+    return { ready: true, model: metadata.FileReferences.Moc, emotion: state.emotion, action: state.action, intensity: state.intensity, gaze: state.gaze, speaking: state.speaking, expression: activeExpName, motion: state.motionMode ? (state.motionMode.label || state.motionMode.seq?.id) : null };
+  }
+
+  // Build preview controls
+  for (const [key, preset] of Object.entries(semanticPresets)) {
+    const btn = document.createElement('button');
+    btn.className = 'chip' + (key === 'neutral' ? ' active' : ''); btn.dataset.key = key; btn.textContent = preset.label || key;
+    if (preset.category === 'gesture') { btn.onclick = () => applyIntent({ action: key, intensity: state.intensity }); $('#gestureGrid').append(btn); }
+    else if (preset.category === 'speech') { btn.onclick = () => applyIntent({ emotion: state.emotion, speaking: !state.speaking, duration_sec: 4 }); $('#gestureGrid').append(btn); }
+    else { btn.onclick = () => applyIntent({ emotion: key, action: 'none', intensity: state.intensity }); $('#emotionGrid').append(btn); }
+  }
+  for (const seq of (presets.preview_sequences || [])) {
+    const btn = document.createElement('button'); btn.className = 'btn'; btn.style.textAlign = 'left'; btn.textContent = '▶ ' + seq.label;
+    btn.onclick = () => playSequence(seq); $('#sequenceList').append(btn);
+  }
+  for (const m of (presets.available_motions || [])) {
+    const btn = document.createElement('button'); btn.className = 'btn'; btn.style.textAlign = 'left'; btn.textContent = `▶ ${m.label} (${m.file})`;
+    btn.onclick = () => playMotion3(m.file, m.label); $('#motionList').append(btn);
+  }
+  const clearExpBtn = document.createElement('button'); clearExpBtn.className = 'chip active'; clearExpBtn.dataset.exp = ''; clearExpBtn.textContent = '无表情 (默认)'; clearExpBtn.onclick = () => applyExpression(null); $('#expGrid').append(clearExpBtn);
+  for (const entry of (metadata.FileReferences.Expressions || [])) {
+    const btn = document.createElement('button'); btn.className = 'chip'; btn.dataset.exp = entry.Name; btn.textContent = entry.Name; btn.onclick = () => applyExpression(entry.Name); $('#expGrid').append(btn);
+  }
+  const sliderEls = new Map();
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], lo = p.minimumValues[i], hi = p.maximumValues[i], def = p.defaultValues[i];
+    const row = document.createElement('div'); row.className = 'slider-item';
+    const nameEl = document.createElement('span'); nameEl.className = 'pid'; nameEl.title = id; nameEl.textContent = id;
+    const input = document.createElement('input'); input.type = 'range'; input.min = lo; input.max = hi; input.step = (hi - lo) / 200 || 0.01; input.value = def;
+    const valEl = document.createElement('span'); valEl.className = 'val'; valEl.textContent = def.toFixed(2);
+    input.oninput = () => { const v = Number(input.value); state.manualOverrides[id] = v; valEl.textContent = v.toFixed(2); };
+    row.append(nameEl, input, valEl); $('#paramSliders').append(row); sliderEls.set(id, { input, valEl });
+  }
+  let gazeDrag = false;
+  const pickGaze = e => { const r = $('#gazePad').getBoundingClientRect(); state.gaze = [clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1), clamp(1 - (e.clientY - r.top) / r.height * 2, -1, 1)]; syncGazePad(); };
+  $('#gazePad').addEventListener('pointerdown', e => { gazeDrag = true; pickGaze(e); $('#gazePad').setPointerCapture(e.pointerId); });
+  $('#gazePad').addEventListener('pointermove', e => { if (gazeDrag) pickGaze(e); });
+  $('#gazePad').addEventListener('pointerup', () => { gazeDrag = false; });
+  $('#btnCenterGaze').onclick = () => { state.gaze = [0, 0]; syncGazePad(); };
+  $('#intensitySlider').oninput = e => { state.intensity = Number(e.target.value); $('#intensityVal').textContent = state.intensity.toFixed(2); applyIntent({ emotion: state.emotion, action: state.action || 'none', intensity: state.intensity }); };
+  function syncFocusUI() {
+    const pct = Math.round(state.focusTarget * 100);
+    $('#focusSlider').value = state.focusTarget.toFixed(2);
+    const tag = pct >= 85 ? '斗鸡眼' : (pct >= 45 ? '近景' : (pct >= 10 ? '中景' : '远景'));
+    $('#focusVal').textContent = `${tag} ${pct}%`;
+  }
+  $('#focusSlider').oninput = e => { state.focusTarget = clamp(Number(e.target.value) || 0, 0, 1); syncFocusUI(); };
+
+  // Mouse side buttons (button 4 = Forward -> pull focus closer / cross-eye; button 3 = Back -> push focus farther)
+  // Prevent browser Back/Forward navigation while preview is active!
+  const handleSideDown = e => {
+    if (!$('#view-preview').classList.contains('active')) return;
+    if (e.button === 4 || e.button === 3) {
+      e.preventDefault();
+      e.stopPropagation();
+      const dir = (e.button === 4) ? 1 : -1;
+      state.sideHoldDir = dir;
+      // Instant tap nudge so both single click and press-and-hold feel crisp
+      state.focusTarget = clamp(state.focusTarget + dir * 0.14, 0, 1);
+      syncFocusUI();
+    }
+  };
+  const handleSideUp = e => {
+    if (e.button === 4 || e.button === 3) {
+      if ($('#view-preview').classList.contains('active')) { e.preventDefault(); e.stopPropagation(); }
+      state.sideHoldDir = 0;
+    }
+  };
+  window.addEventListener('mousedown', handleSideDown, { capture: true });
+  window.addEventListener('mouseup', handleSideUp, { capture: true });
+  window.addEventListener('auxclick', e => {
+    if ((e.button === 3 || e.button === 4) && $('#view-preview').classList.contains('active')) {
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, { capture: true });
+  window.addEventListener('keydown', e => {
+    if (!$('#view-preview').classList.contains('active')) return;
+    if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (e.key === ']') { state.focusTarget = clamp(state.focusTarget + 0.12, 0, 1); syncFocusUI(); }
+    else if (e.key === '[') { state.focusTarget = clamp(state.focusTarget - 0.12, 0, 1); syncFocusUI(); }
+  });
+
+  function setMouseTrack(enabled) {
+    state.mouseTrack = !!enabled;
+    $('#chkMouseTrack').checked = state.mouseTrack;
+    $('#btnMouseTrackTop').classList.toggle('active', state.mouseTrack);
+    if (!state.mouseTrack) state.mouseTarget = [0, 0];
+  }
+  $('#chkMouseTrack').onchange = e => setMouseTrack(e.target.checked);
+  $('#btnMouseTrackTop').onclick = () => setMouseTrack(!state.mouseTrack);
+  window.addEventListener('pointermove', e => {
+    if (!state.mouseTrack || gazeDrag || dragging) return;
+    if (!$('#view-preview').classList.contains('active')) return;
+    const r = $('#stageWrap').getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    // Map cursor position relative to stage center (slightly upper-center near character's face)
+    const cx = r.left + r.width * 0.5;
+    const cy = r.top + r.height * 0.42;
+    const nx = clamp((e.clientX - cx) / (r.width * 0.45), -1, 1);
+    const ny = clamp((cy - e.clientY) / (r.height * 0.45), -1, 1);
+    state.mouseTarget = [nx, ny];
+  });
+  window.addEventListener('pointerleave', () => { state.mouseTarget = [0, 0]; });
+  window.addEventListener('blur', () => { state.mouseTarget = [0, 0]; });
+
+  $('#chkSpeaking').onchange = e => { state.speaking = e.target.checked; state.speakUntil = 0; };
+  $('#chkAutoBlink').onchange = e => { state.autoBlink = e.target.checked; };
+  $('#chkBreath').onchange = e => { state.breath = e.target.checked; };
+  $('#chkPhysics').onchange = e => { state.physics = e.target.checked; };
+  $('#btnClearOverrides').onclick = () => { state.manualOverrides = {}; };
+  $('#btnResetPose').onclick = () => { stopMotion(); state.manualOverrides = {}; state.speaking = false; $('#chkSpeaking').checked = false; state.gaze = [0, 0]; state.focusTarget = 0; state.focusCur = 0; syncGazePad(); syncFocusUI(); setSubtitle(''); applyIntent({ emotion: 'neutral', action: 'none', intensity: 1 }); };
+  $('#btnTogglePlay').onclick = () => { state.motionPaused = !state.motionPaused; };
+  $('#btnStopMotion').onclick = stopMotion;
+  $('#btnSendSemantic').onclick = () => {
+    const raw = $('#semanticInput').value.trim(); if (!raw) return;
+    if (raw.startsWith('{')) { try { applyIntent(JSON.parse(raw)); } catch (e) { setSubtitle('JSON 错误: ' + e.message, 3); } return; }
+    const low = raw.toLowerCase(); let bestEmo = 'happy', bestAct = null, matched = false;
+    for (const [k, pr] of Object.entries(semanticPresets)) {
+      if ((pr.triggers || []).some(t => low.includes(t.toLowerCase()))) {
+        if (pr.category === 'gesture' && !bestAct) bestAct = k;
+        else if (pr.category === 'emotion' && !matched) { bestEmo = k; matched = true; }
+      }
+    }
+    applyIntent({ emotion: matched || bestAct ? bestEmo : 'neutral', action: bestAct, intensity: 0.9, speaking: true, text: raw });
+  };
+  $('#btnCopyApi').onclick = () => { navigator.clipboard?.writeText(`curl -X POST ${location.origin}/api/intent -H "Content-Type: application/json" -d '{"emotion":"shy","intensity":0.9,"action":"curious_tilt","speaking":true,"text":"谢谢！"}'`).catch(() => {}); setSubtitle('已复制 API 示例', 2); };
+
+  window.Live2DSemanticController = { applyIntent, playMotion3, playSequenceById: id => { const s = (presets.preview_sequences || []).find(x => x.id === id); if (s) playSequence(s); return !!s; }, setExpression: applyExpression, stopMotion, getState };
+
+  let prevMs = performance.now(), nextBlinkAt = performance.now() / 1000 + 2.8;
+  function tick(nowMs) {
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000)); prevMs = nowMs; const t = nowMs / 1000;
+    if ($('#view-preview').classList.contains('active')) {
+      resizeCanvas(); updateMatrix(); p.values.set(p.defaultValues);
+      if (state.subtitleUntil && t > state.subtitleUntil) setSubtitle('');
+      if (state.speakUntil && t > state.speakUntil) { state.speaking = false; state.speakUntil = 0; $('#chkSpeaking').checked = false; }
+      if (state.motionMode && state.motionMode.kind === 'motion3') {
+        if (!state.motionPaused) state.motionTime += dt;
+        motionQueue.doUpdateMotion(model, state.motionTime);
+        const dur = Math.max(0.1, state.motionMode.duration);
+        $('#motionTime').textContent = (state.motionTime % dur).toFixed(2) + 's';
+        $('#motionProgress').value = (state.motionTime % dur) / dur;
+      } else {
+        if (state.motionMode && !state.motionPaused) {
+          state.motionTime += dt; const seq = state.motionMode.seq, total = Math.max(0.1, state.motionMode.total);
+          const loopT = seq.loop ? (state.motionTime % total) : Math.min(state.motionTime, total);
+          $('#motionTime').textContent = loopT.toFixed(2) + 's'; $('#motionProgress').value = loopT / total;
+          let acc = 0, idx = 0;
+          for (let i = 0; i < seq.steps.length; i++) { const d = seq.steps[i].duration_sec || 1; if (loopT <= acc + d || i === seq.steps.length - 1) { idx = i; break; } acc += d; }
+          if (state.motionMode.kind === 'keyframes') state.targetParams = { ...(seq.steps[idx].params || {}) };
+          else if (state.motionMode.kind === 'semantic_reel' && idx !== state.motionMode.stepIdx) { state.motionMode.stepIdx = idx; applyIntent({ ...seq.steps[idx], _fromReel: true }); }
+        }
+        const blend = 1 - Math.exp(-8.0 * dt);
+        for (let i = 0; i < ids.length; i++) { const id = ids[i], tgt = (id in state.targetParams) ? state.targetParams[id] : p.defaultValues[i]; state.currentParams[id] = lerp(state.currentParams[id], tgt, blend); p.values[i] = clamp(state.currentParams[id], p.minimumValues[i], p.maximumValues[i]); }
+        if (activeExpName) expQueue.doUpdateMotion(model, t);
+        // Smooth mouse tracking (eyes + 3D head turn + subtle organic head Z & body follow)
+        const mBlend = 1 - Math.exp(-10.0 * dt);
+        const mGoalX = state.mouseTrack ? state.mouseTarget[0] : 0;
+        const mGoalY = state.mouseTrack ? state.mouseTarget[1] : 0;
+        state.mouseCur[0] = lerp(state.mouseCur[0], mGoalX, mBlend);
+        state.mouseCur[1] = lerp(state.mouseCur[1], mGoalY, mBlend);
+        const mx = state.mouseCur[0], my = state.mouseCur[1];
+        const addParam = (pid, delta) => {
+          const k = idxMap.get(pid);
+          if (k !== undefined) p.values[k] = clamp(p.values[k] + delta, p.minimumValues[k], p.maximumValues[k]);
+        };
+        if (Math.abs(mx) > 1e-4 || Math.abs(my) > 1e-4) {
+          addParam('ParamAngleX', mx * 28.0);
+          addParam('ParamAngleY', my * 20.0);
+          addParam('ParamAngleZ', mx * my * -10.0 - mx * 4.5);
+          addParam('ParamBodyAngleX', mx * 6.5);
+          addParam('ParamBodyAngleY', my * 4.0);
+          addParam('ParamBodyAngleZ', -mx * 2.8);
+        }
+        const effGazeX = clamp(state.gaze[0] + mx * 0.95, -1, 1);
+        const effGazeY = clamp(state.gaze[1] + my * 0.95, -1, 1);
+        if (idxMap.has('ParamEyeBallX')) p.values[idxMap.get('ParamEyeBallX')] = effGazeX;
+        if (idxMap.has('ParamEyeBallY')) p.values[idxMap.get('ParamEyeBallY')] = effGazeY;
+        if (state.mouseTrack && !gazeDrag && (Math.abs(mx) > 1e-3 || Math.abs(my) > 1e-3)) {
+          $('#gazeDot').style.left = ((effGazeX + 1) * 50) + '%';
+          $('#gazeDot').style.top = ((1 - effGazeY) * 50) + '%';
+          $('#gazeVal').textContent = `[${effGazeX.toFixed(2)}, ${effGazeY.toFixed(2)}]`;
+        }
+        if (state.breath && idxMap.has('ParamBreath')) p.values[idxMap.get('ParamBreath')] = 0.5 - 0.5 * Math.cos(t * 1.85);
+        if (state.autoBlink) {
+          let bf = 1.0;
+          if (t >= nextBlinkAt) { const el = t - nextBlinkAt; if (el < 0.08) bf = 1 - el / 0.08; else if (el < 0.14) bf = 0; else if (el < 0.24) bf = (el - 0.14) / 0.10; else nextBlinkAt = t + 2.4 + Math.random() * 2.8; }
+          for (const eid of ['ParamEyeLOpen', 'ParamEyeROpen']) if (idxMap.has(eid)) p.values[idxMap.get(eid)] *= bf;
+        }
+        if (state.activeGesture && t <= state.gestureUntil) {
+          const g = state.activeGesture, gt = t - state.gestureStart;
+          const env = Math.min(1, gt / 0.25) * Math.min(1, Math.max(0, (state.gestureUntil - t) / 0.35));
+          const idx = idxMap.get(g.axis);
+          if (idx !== undefined) p.values[idx] = clamp(p.values[idx] + Math.sin(gt * Math.PI * 2 * (g.freq || 1.5)) * (g.amp || 5) * state.intensity * env, p.minimumValues[idx], p.maximumValues[idx]);
+        }
+        if (state.speaking && idxMap.has('ParamMouthOpenY')) {
+          const mi = idxMap.get('ParamMouthOpenY');
+          p.values[mi] = clamp(Math.max(0, 0.42 + 0.34 * Math.sin(t * 13.5) * Math.cos(t * 5.2) + 0.16 * Math.sin(t * 21.0)), p.minimumValues[mi], p.maximumValues[mi]);
+        }
+      }
+      if (state.sideHoldDir !== 0) {
+        state.focusTarget = clamp(state.focusTarget + state.sideHoldDir * 0.78 * dt, 0, 1);
+        syncFocusUI();
+      }
+      state.focusCur = lerp(state.focusCur, state.focusTarget, 1 - Math.exp(-12.0 * dt));
+      for (const [id, val] of Object.entries(state.manualOverrides)) { const idx = idxMap.get(id); if (idx !== undefined) p.values[idx] = clamp(val, p.minimumValues[idx], p.maximumValues[idx]); }
+      if (physics && state.physics) physics.evaluate(model, dt);
+      model.update();
+      // True 3D binocular vergence (focal depth -> cross-eyed at focusCur=1.0) along the live eye-to-eye axis
+      if (viewerLeftIris && viewerRightIris && state.focusCur > 1e-4) {
+        const vpL = d.vertexPositions[viewerLeftIris.index];
+        const vpR = d.vertexPositions[viewerRightIris.index];
+        let lx = 0, ly = 0, rx = 0, ry = 0;
+        const nL = vpL.length / 2, nR = vpR.length / 2;
+        for (let k = 0; k < vpL.length; k += 2) { lx += vpL[k]; ly += vpL[k + 1]; }
+        for (let k = 0; k < vpR.length; k += 2) { rx += vpR[k]; ry += vpR[k + 1]; }
+        lx /= nL; ly /= nL; rx /= nR; ry /= nR;
+        const dx = rx - lx, dy = ry - ly;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1e-5) {
+          const ux = dx / dist, uy = dy / dist; // unit vector pointing from viewer-left eye to viewer-right eye
+          const baseShift = Math.pow(state.focusCur, 1.35) * maxVergenceUnits;
+          // 3D parallax asymmetry: when gazing off-center at a near point, the nearer eye converges more inward
+          const mxBias = clamp(state.mouseCur[0] + state.gaze[0], -1, 1);
+          const shiftL = baseShift * (1.0 - 0.30 * mxBias);
+          const shiftR = baseShift * (1.0 + 0.30 * mxBias);
+          for (let k = 0; k < vpL.length; k += 2) { vpL[k] += ux * shiftL; vpL[k + 1] += uy * shiftL; }
+          for (let k = 0; k < vpR.length; k += 2) { vpR[k] -= ux * shiftR; vpR[k + 1] -= uy * shiftR; }
+        }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      renderer.setRenderState(null, [0, 0, canvas.width, canvas.height]); renderer.drawModel();
+      if (Math.floor(nowMs / 100) !== Math.floor((nowMs - dt * 1000) / 100)) {
+        for (let i = 0; i < ids.length; i++) { const ui = sliderEls.get(ids[i]); if (ui && !(ids[i] in state.manualOverrides)) { ui.input.value = p.values[i]; ui.valEl.textContent = p.values[i].toFixed(2); } }
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+  updateStatusPill();
+  studioState.previewLoaded = true;
+  window.__previewReady = true;
+  requestAnimationFrame(tick);
+}
+
+async function loadEnvStatus() {
+  const st = await fetch('/api/studio/env').then(r => r.json());
+  $('#envApiBase').value = st.agent_api_base || '';
+  $('#envApiModel').value = st.agent_model || '';
+  const b = $('#envKeyBadge');
+  if (st.agent_key_set) {
+    b.className = 'badge ok';
+    b.textContent = `Key 已就绪 (${st.agent_key_masked})`;
+  } else {
+    b.className = 'badge warn';
+    b.textContent = '未配置 Agent Key';
+  }
+}
+$('#btnSaveEnv').onclick = async () => {
+  const res = await fetch('/api/studio/env', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      LIVE2D_AGENT_API_BASE: $('#envApiBase').value.trim(),
+      LIVE2D_AGENT_MODEL: $('#envApiModel').value.trim(),
+      LIVE2D_AGENT_API_KEY: $('#envApiKey').value.trim(),
+      HF_TOKEN: $('#envHfToken').value.trim(),
+    }),
+  }).then(r => r.json());
+  if (res.ok) {
+    $('#envApiKey').value = '';
+    $('#envHfToken').value = '';
+    await loadEnvStatus();
+    appendStudioLog('已更新本地 .env 环境配置。');
+  } else {
+    appendStudioLog('保存 .env 失败: ' + res.error);
+  }
+};
+
+/* ==================== BOOTSTRAP ==================== */
+async function boot() {
+  const health = await fetch('/api/health').then(r => r.json());
+  $('#globalDot').classList.add('ready');
+  $('#globalStatus').textContent = health.model ? `在线 · 模型 ${health.model}` : '在线 · 生图工作台就绪';
+  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(), loadModelList()]);
+
+  try {
+    const es = new EventSource('/api/events');
+    es.onmessage = ev => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'intent' && window.Live2DSemanticController) window.Live2DSemanticController.applyIntent(msg.payload || {});
+        else if (msg.type === 'motion' && window.Live2DSemanticController && msg.file) window.Live2DSemanticController.playMotion3(msg.file, msg.label);
+      } catch (e) {}
+    };
+  } catch (e) {}
+
+  const hashTab = location.hash.replace('#', '');
+  const initialTab = ['studio', 'preview'].includes(hashTab) ? hashTab : (health.default_tab || 'studio');
+  switchView(initialTab);
+  window.__studioReady = true;
+}
+
+boot().catch(err => {
+  $('#globalStatus').textContent = '初始化错误: ' + err.message;
+  console.error(err);
+});
+</script>
+</body>
+</html>

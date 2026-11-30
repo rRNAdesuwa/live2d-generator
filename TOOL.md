@@ -65,12 +65,18 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 
 运行方式是 `& $taskPython -B '<项目阶段config中的脚本绝对路径>'`。绑定入口按本次计划的 `route` 选用工具并记录实际版本 SHA。原生导入后按第 5 节继续绑定和实际播放。仅显式换图计划的 `05_bind.py` 接受 `--materials '<实际materials.json>' --output '<新目录>'`，现有换图绑定器支持九格。
 
-## 3. Qwen 2.1 / ComfyUI
+## 3. 立绘生图后端（小白默认 Qwen / 自定义本地与 HF 任意模型）
 
-- 独立环境：.local/comfy-qwen21-env/Scripts/python.exe；源码：vendor/ComfyUI_qwen21_restored；服务：http://127.0.0.1:47844。旧E:\work\Programming\image入口已淘汰。
-- 权重：models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors、models/text_encoders/qwen3vl_8b_w4a8.safetensors、models/vae/qwen_image_2.1_vae_bf16.safetensors；版本依据config机器锁，不重新下载。
-- 仅在用户明确授权生产立绘或差分时调用 Qwen。**同一单正面项目不得调用 3 次及以上 Qwen**（`psd_workflow.py`、`hf_gradio_stage.py`、`update_qwen_plan.py` 均已硬限制 `attempt <= 2`）。
-- **Hugging Face ZeroGPU 直连入口**：图像生成与拆分走 HF 时，设置 `$env:LIVE2D_HF_BACKEND = 'zerogpu'` 后可直接运行项目 `01_generate_base.py` / `03_split.py`（自动路由到两个私有 Gradio ZeroGPU Space），或直接运行：
+- **面向小白用户的默认模式（零配置，单图 → Live2D）**：直接执行 `psd_workflow.py new --input '<单图>' --project <名>`（默认 `--gen-mode default --provider qwen-default`），自动沿用内置 Qwen 正面化（HF ZeroGPU 或本机 ComfyUI）。
+- **自定义模型与多生成模式（`tools/custom_image_gen.py`，配置示例 `config/gen_providers.example.json`）**：
+  - 支持 `--gen-mode default | img2img | text2img | direct`：`img2img` 为任意模型图生图，`text2img` 为免参考图自行设计角色（传 `--design-prompt` / `--design-prompt-file` 与可选 `--canvas 960x1664`），`direct` 直接导入用户已备正面立绘跳过生图进入 SeeThrough。
+  - 支持 `--provider` / `--provider-config`（或环境变量 `LIVE2D_GEN_PROVIDER` / `LIVE2D_GEN_CONFIG`）接入任意本机或 HuggingFace 模型：`qwen-default`、`hf-gradio`（任意 HF Space）、`hf-inference`（任意 HF Hub 模型）、`local-diffusers`（任意本机 Diffusers 权重）、`comfyui`（任意自定义 ComfyUI API 工作流 JSON）、`openai-compat`（任意 OpenAI 兼容图像接口）、`custom-cmd`（任意本机脚本）。
+  - 移除硬编码的 2 次调用封顶：默认 `--max-attempts 0` 不设硬拦截；需要限制预算时可显式传 `--max-attempts N` 或环境变量 `LIVE2D_MAX_GEN_ATTEMPTS=N`。`psd_workflow.py generate` 与 `psd_workflow.py qwen` 为同义子命令。
+  - **自定义模式生图拦截与修图循环**：自定义模式（`--gen-mode img2img|text2img|direct` 或自定义 `--provider`）自动写入 `require_user_approval: true`，`split` 在未获用户明确放行前会硬拦截；用户满意后运行 `psd_workflow.py approve-image --run '<项目>' --variant base_open --notes '用户确认通过'` 放行进入拆层；需继续修图时运行 `psd_workflow.py revise-image --run '<项目>' --variant base_open --notes '<修改意见>' --prefix '<补充提示词>'`（自动保留旧版并递增 `attempt` 后再跑 `generate`）。小白默认模式保持 `require_user_approval: false` 不额外打断。
+- 默认内置 Qwen 本机环境：.local/comfy-qwen21-env/Scripts/python.exe；源码：vendor/ComfyUI_qwen21_restored；服务：http://127.0.0.1:47844。旧E:\work\Programming\image入口已淘汰。
+- 默认内置 Qwen 权重：models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors、models/text_encoders/qwen3vl_8b_w4a8.safetensors、models/vae/qwen_image_2.1_vae_bf16.safetensors；版本依据config机器锁，不重新下载。
+- 仅在用户明确授权生产立绘或差分时调用生图后端。
+- **Hugging Face ZeroGPU 直连入口**：图像生成与拆分走默认 HF Space 时，设置 `$env:LIVE2D_HF_BACKEND = 'zerogpu'` 后可直接运行项目 `01_generate_base.py` / `03_split.py`（自动路由到两个私有 Gradio ZeroGPU Space），或直接运行：
   - `& $taskPython -B tools/hf_gradio_stage.py base --project '<项目目录>'`
   - `& $taskPython -B tools/hf_gradio_stage.py split --project '<项目目录>'`
   - 帽子/大头饰默认拆层被裁切时，运行 `& $taskPython -B tools/refine_head_hat.py --input '<通过的qwen.png>' --output '<项目.../head_refine/hat_01>' --crop 'x0,y0,x1,y1' --headwear-prompt 'headwear, <英文帽型描述>' --backend hf --split-lining`（走 SeeThrough Space 的 `/refine_head` 端点；本机 GPU 则用 `--backend local`，默认 `--infer-resolution 768` 防 16GB 显存溢出、输出仍精确仿射对齐 1280 全身画布）。
@@ -127,7 +133,7 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 - 合法原生能力：训练语义生成、原生左右细分、depth/LaMa进一步细分。LaMa可在CPU执行原神经权重；这不等于cv2.inpaint或手绘填色。只处理阻碍使用的部件，先读原入口参数，不另写颜色裁切器冒充原生细分。
 - optimized/further_extr会贴回输入鼻嘴，不能作为合法拆层来源；raw、原生派生、通用库分别记来源类别。输入整图、中间head、src_img/src_head和预览不是可入PSD的独立层。
 - 04_export_psd.py调用tools/psd_workflow.py export；它实际重开PSD比对RGBA、坐标、顺序、可见性。不支持的原生细分先扩展来源注册，不能绕过门禁或假称已支持。最终PSD在output/psd/<项目>/export_NNN，processed保存指向交付的清单。
-- 模型串行，不同时占GPU。失败保留日志和attempt；单正面项目 Qwen 严格最多 2 次（不得调用 3 次及以上），SeeThrough 拆层与绑定阶段的局部修复按实际缺陷定点处理并按第 7 节复核，直至通过本阶段验收。
+- 模型串行，不同时占GPU。失败保留日志和attempt；生图尝试次数由项目 `max_attempts`（默认不设硬性 2 次上限）或用户指令控制，SeeThrough 拆层与绑定阶段的局部修复按实际缺陷定点处理并按第 7 节复核，直至通过本阶段验收。
 
 ### 4.1 六个目标实测：统一正面画风后再拆裙（2026-11-12）
 
@@ -186,7 +192,8 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 | GPT 风格粗眼线开口向上眨眼与 Z 轴全量程修正 | bind_eyelids_gpt.py |
 | 显式换图工程的九方向素材与过渡 | bind_nine_view_rig.py、cubism_direction_blend.py、cubism_contour_keyforms.py |
 | 原生物理导入 | cubism_physics_import.py |
-| 原生导出、能力表 | cubism_native_export.py、cubism_model_capabilities.py |
+| 原生导出、预置动作与能力表 | cubism_native_export.py、build_preview_bundle.py、cubism_model_capabilities.py |
+| 内置轻量 Web 预览与 LLM 语义控制桥 | web_preview.py、web_preview.html |
 | 真正运行的Editor | cubism_live_editor_api.py、cubism_live_editor_ops.py |
 | 官方 SDK 参数、表情、物理及动作实播 | cubism_sdk_probe.py |
 | 显式换图工程的九格检查 | check_live_nine_view_rig.py |

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -110,19 +111,19 @@ def deform_vertices_canon(slot: str, pts_canon: np.ndarray, open_y: float, form:
     ax = np.abs(nx)
 
     y_up_t, y_lo_t = _eval_lip_curves_canon(nx, open_y=open_y, form=form)
-    y_up_0 = -2.0 * (1.0 - np.clip(ax, 0.0, 1.0) ** 2)  # neutral closed curve in lip textures
+    y_up_0 = -2.5 * (1.0 - np.clip(ax, 0.0, 1.0) ** 2)  # neutral closed curve in lip textures
     y_up_ref, y_lo_ref = _eval_lip_curves_canon(nx, open_y=1.0, form=0.15)  # reference open curve in interior textures
 
     if slot == "lip_upper_skin":
         # Anchor outer skin edges gently to face while moving the lip edge cleanly to y_up_t
         corner_falloff = np.exp(-((np.maximum(0.0, ax - 1.0) / 0.55) ** 2))
         dist_above = np.maximum(0.0, (CANON_CY + y_up_0) - y)
-        vert_falloff = np.exp(-((dist_above / 95.0) ** 2))
+        vert_falloff = np.exp(-((dist_above / 105.0) ** 2))
         y_dst = y + (y_up_t - y_up_0) * corner_falloff * vert_falloff
     elif slot == "lip_lower_skin":
         corner_falloff = np.exp(-((np.maximum(0.0, ax - 1.0) / 0.55) ** 2))
         dist_below = np.maximum(0.0, y - (CANON_CY + y_up_0))
-        vert_falloff = np.exp(-((dist_below / 95.0) ** 2))
+        vert_falloff = np.exp(-((dist_below / 105.0) ** 2))
         y_dst = y + (y_lo_t - y_up_0) * corner_falloff * vert_falloff
     elif slot == "mouth_inner":
         ref_span = np.maximum(4.0, y_lo_ref - y_up_ref)
@@ -289,6 +290,53 @@ def enhance_mouth_3d_turn(doc: ModelDocument, mouth_parent_guid) -> dict | None:
     return {"deformer": parent_id, "y_down_sign": y_down_sign, "widths": stats}
 
 
+def _build_lip_corner_dense_topology(lo: np.ndarray, span: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Build a structured non-uniform grid densely clustered at the left/right mouth corners
+    (|nx| in [0.78, 1.04]) and around the closed lip seam (y ~ CANON_CY) so elliptical
+    vertical-tangent corners render completely smooth and rounded without sharp < > polygon tips.
+    """
+    x_min, y_min = float(lo[0]), float(lo[1])
+    x_max, y_max = float(lo[0] + span[0]), float(lo[1] + span[1])
+
+    # Positive normalized-x stops (mirrored symmetrically for negative x)
+    pos_nx = [
+        0.0, 0.12, 0.24, 0.36, 0.48, 0.60, 0.70,
+        0.78, 0.84, 0.89, 0.93, 0.958, 0.978, 0.991, 0.997, 1.000,
+        1.018, 1.05, 1.14, 1.32, 1.56, 1.82,
+    ]
+    xs = [x_min, x_max]
+    for v in pos_nx:
+        for sgn in (-1.0, 1.0):
+            xv = CANON_CX + sgn * v * CANON_HW
+            if x_min + 0.5 < xv < x_max - 0.5:
+                xs.append(xv)
+    xs = sorted(set(round(v, 4) for v in xs))
+
+    # Y rows clustered near the closed seam (CANON_CY = 256)
+    rel_ys = [0.0, 2.5, 5.5, 10.0, 16.0, 24.0, 36.0, 52.0, 74.0, 102.0, 136.0, 174.0, 215.0]
+    ys = [y_min, y_max]
+    for dy in rel_ys:
+        for sgn in (-1.0, 1.0):
+            yv = CANON_CY + sgn * dy
+            if y_min + 0.5 < yv < y_max - 0.5:
+                ys.append(yv)
+    ys = sorted(set(round(v, 4) for v in ys))
+
+    nx_cnt = len(xs)
+    ny_cnt = len(ys)
+    pts = np.array([[x, y] for y in ys for x in xs], dtype=np.float64)
+    tris = []
+    for yi in range(ny_cnt - 1):
+        for xi in range(nx_cnt - 1):
+            a = yi * nx_cnt + xi
+            b = a + 1
+            c = a + nx_cnt + 1
+            d = c - 1
+            tris.append([a, b, c])
+            tris.append([a, c, d])
+    return pts, np.array(tris, dtype=int)
+
+
 def bind_mouth(
     source_cmo3: Path,
     face_png: Path,
@@ -427,14 +475,47 @@ def bind_mouth(
     mouth_center = np.array(meta["mouth_center"], dtype=np.float64)
     px_per_canon = float(meta["px_per_canon"]) * float(width_scale)
 
+    # Measure natural face tilt angle from eye-white centroids so the mouth line & open lips
+    # always align parallel to the character's eye line (just like bind_eyelids_gpt.py).
+    face_tilt_rad = 0.0
+    try:
+        ew_r = points(doc, doc.source("Native_eye_white_RIGHT")).mean(axis=0)  # viewer-left
+        ew_l = points(doc, doc.source("Native_eye_white_LEFT")).mean(axis=0)   # viewer-right
+        p_vl, p_vr = (ew_r, ew_l) if ew_r[0] <= ew_l[0] else (ew_l, ew_r)
+        eye_dx = float(p_vr[0] - p_vl[0])
+        eye_dy = float(p_vr[1] - p_vl[1])
+        if eye_dx > 10.0:
+            raw_tilt = math.atan2(eye_dy, eye_dx)
+            face_tilt_rad = max(-math.radians(18.0), min(math.radians(18.0), raw_tilt))
+    except Exception:
+        face_tilt_rad = 0.0
+    cos_t, sin_t = math.cos(face_tilt_rad), math.sin(face_tilt_rad)
+    # Row-vector rotation in canvas Y-down coordinates: [1,0] -> [cos_t, sin_t] parallel to eye line
+    tilt_rot = np.array([[cos_t, sin_t], [-sin_t, cos_t]], dtype=np.float64)
+    meta["measured_face_tilt_deg"] = round(math.degrees(face_tilt_rad), 3)
+
     for order_idx, slot in enumerate(SLOTS):
         art_id = IDS[slot]
         src = doc.source(art_id)
         # Compact dense mesh over the tight bounding box in canonical [0..512] coords
+        # Use 64 columns on upper/lower skin lips so elliptical vertical-tangent corners stay smoothly rounded!
         pts0 = points(doc, src)
         lo = pts0.min(axis=0)
         span = np.ptp(pts0, axis=0)
-        compact(doc, {"target": art_id, "rect": [float(lo[0]), float(lo[1]), float(span[0]), float(span[1])], "divisions": [28, 24]}, parent_tolerance=1e-5)
+        if slot in ("lip_lower_skin", "lip_upper_skin"):
+            lip_topo = _build_lip_corner_dense_topology(lo, span)
+            compact(
+                doc,
+                {"target": art_id, "rect": [float(lo[0]), float(lo[1]), float(span[0]), float(span[1])], "divisions": [32, 24]},
+                parent_tolerance=1e-5,
+                topology=lip_topo,
+            )
+        else:
+            compact(
+                doc,
+                {"target": art_id, "rect": [float(lo[0]), float(lo[1]), float(span[0]), float(span[1])], "divisions": [28, 24]},
+                parent_tolerance=1e-5,
+            )
         doc.refresh_index()
         src = doc.source(art_id)
         pts_canon = points(doc, src)
@@ -442,27 +523,64 @@ def bind_mouth(
         doc.apply({"op": "set_parent_part", "target": art_id, "parent": part_id})
         doc.set_ref(doc.named(src, "targetDeformerGuid", "CDeformerGuid"), mouth_parent_guid)
 
-        cells = []
-        for open_y, form in itertools.product(OPEN_KEYS, FORM_KEYS):
-            def_canon = deform_vertices_canon(slot, pts_canon, open_y=open_y, form=form)
-            # Map canonical [0..512] -> character PSD canvas pixels -> Native_mouth parent_local space
-            canvas_xy = mouth_center + (def_canon - np.array([CANON_CX, CANON_CY])) * px_per_canon
+        if slot in ("mouth_inner", "tongue", "teeth_upper"):
+            # Anatomical official Cubism design:
+            # The oral cavity, upper teeth, and tongue are NOT bound to ParamMouthOpenY / ParamMouthForm!
+            # They remain fixed inside the head's 3D turn/rotation deformer (Warp34 -> Rotation2) and are
+            # cleanly masked/revealed by the opaque skin-colored upper & lower lips above them.
+            # Size the static cavity generously larger than the widest/tallest open mouth (form=+1, openY=1)
+            # so ZERO face skin ever leaks inside the open mouth or corners (including top arch of open_pout
+            # and open_smile), while staying strictly inside the 100%-opaque skin mask of MouthV2_lip_upper /
+            # MouthV2_lip_lower when closed.
+            cx_arr = np.array([CANON_CX, CANON_CY], dtype=np.float64)
+            static_canon = pts_canon.astype(np.float64).copy()
+            if slot == "mouth_inner":
+                static_canon[:, 0] = CANON_CX + (static_canon[:, 0] - CANON_CX) * 1.32
+                static_canon[:, 1] = CANON_CY + (static_canon[:, 1] - CANON_CY) * 1.45 - 18.0
+            elif slot == "teeth_upper":
+                static_canon[:, 0] = CANON_CX + (static_canon[:, 0] - CANON_CX) * 1.22
+                static_canon[:, 1] = CANON_CY + (static_canon[:, 1] - CANON_CY) * 1.05 - 16.0
+            else:  # tongue
+                static_canon[:, 0] = CANON_CX + (static_canon[:, 0] - CANON_CX) * 1.22
+                static_canon[:, 1] = CANON_CY + (static_canon[:, 1] - CANON_CY) * 1.12 + 6.0
+            canvas_xy = mouth_center + ((static_canon - cx_arr) * px_per_canon) @ tilt_rot
             local_xy = transform(canvas_xy, mouth_map)
-            cells.append({
-                "parameters": {"ParamMouthOpenY": open_y, "ParamMouthForm": form},
-                "template_parameters": {},
-                "positions": local_xy.tolist(),
-                "opacity": 1.0,
-                "draw_order": base_do + 1 + order_idx,
-            })
+            f0 = default_form(doc, src)
+            sform = install_single_form(doc, src, f0)
+            pos_node = doc.field(sform, "positions")
+            flat = np.asarray(local_xy, dtype=np.float64).ravel()
+            pos_node.set("count", str(len(flat)))
+            pos_node.text = " ".join(f"{v:.10g}" for v in flat)
+            for node in sform.iter():
+                if node.get("xs.n") == "opacity":
+                    node.text = "1.0"
+                elif node.get("xs.n") == "drawOrder":
+                    node.text = str(base_do + 1 + order_idx)
+            doc.refresh_index()
+        else:
+            # ONLY upper & lower skin-colored lips bind to ParamMouthOpenY x ParamMouthForm,
+            # sliding apart/together to reveal or mask the static oral interior behind them.
+            cells = []
+            for open_y, form in itertools.product(OPEN_KEYS, FORM_KEYS):
+                def_canon = deform_vertices_canon(slot, pts_canon, open_y=open_y, form=form)
+                # Map canonical [0..512] -> character PSD canvas pixels -> Native_mouth parent_local space
+                canvas_xy = mouth_center + ((def_canon - np.array([CANON_CX, CANON_CY])) * px_per_canon) @ tilt_rot
+                local_xy = transform(canvas_xy, mouth_map)
+                cells.append({
+                    "parameters": {"ParamMouthOpenY": open_y, "ParamMouthForm": form},
+                    "template_parameters": {},
+                    "positions": local_xy.tolist(),
+                    "opacity": 1.0,
+                    "draw_order": base_do + 1 + order_idx,
+                })
 
-        doc.apply({
-            "op": "set_keyform_grid",
-            "target": art_id,
-            "space": "parent_local",
-            "keys": {"ParamMouthOpenY": OPEN_KEYS, "ParamMouthForm": FORM_KEYS},
-            "forms": cells,
-        })
+            doc.apply({
+                "op": "set_keyform_grid",
+                "target": art_id,
+                "space": "parent_local",
+                "keys": {"ParamMouthOpenY": OPEN_KEYS, "ParamMouthForm": FORM_KEYS},
+                "forms": cells,
+            })
 
         # Official Cubism Clipping Masks:
         #   - tongue & teeth_upper clipped strictly inside mouth_inner

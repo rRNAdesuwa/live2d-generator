@@ -4,6 +4,8 @@
 .local/psdkit/__pycache__/
 .local/psdkit/test/
 .venv/
+.env
+.env.local
 *.credentials*
 
 # Heavy third-party weights, vendored repos, and build dependencies

@@ -31,6 +31,7 @@ def arguments():
     p.add_argument('--worker',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--heap-gb',type=int,choices=[2,4,8,12,16],default=2)
     p.add_argument('--timeout-seconds',type=int,default=120)
+    p.add_argument('--no-preview-bundle',action='store_true',help='Skip generating .preview.motion3.json and .preview_presets.json')
     return p.parse_args()
 
 def worker(a):
@@ -116,9 +117,16 @@ def main(a):
             run=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,timeout=a.timeout_seconds)
         if run.returncode:raise RuntimeError('Native export worker failed; see export.log')
         if sha(a.source)!=before:raise RuntimeError('Source changed during export; reject this result')
+        preview_bundle = None
+        if not a.no_preview_bundle:
+            model3_files = sorted(a.output_dir.glob('*.model3.json'))
+            if model3_files:
+                from build_preview_bundle import generate_preview_bundle
+                preview_bundle = generate_preview_bundle(model3_files[0], register_in_model3=True)
         files=[p for p in a.output_dir.rglob('*') if p.is_file() and p.suffix not in ['.log'] and p!=record]
         receipt.update(status='generated_needs_runtime_and_visual_qa',elapsed_seconds=time.time()-started,
-            source_unchanged=True,outputs=[{'path':p.relative_to(a.output_dir).as_posix(),'bytes':p.stat().st_size,'sha256':sha(p)} for p in files])
+            source_unchanged=True,preview_bundle=preview_bundle,
+            outputs=[{'path':p.relative_to(a.output_dir).as_posix(),'bytes':p.stat().st_size,'sha256':sha(p)} for p in files])
     except Exception as e:
         receipt.update(status='failed',elapsed_seconds=time.time()-started,error=str(e))
         raise

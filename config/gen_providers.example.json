@@ -1,0 +1,56 @@
+{
+  "default_provider": "qwen-default",
+  "providers": {
+    "qwen-default": {
+      "type": "qwen-default",
+      "description": "小白默认：单图输入走内置 Qwen 正面化（HF ZeroGPU 或本机 ComfyUI）"
+    },
+    "my-hf-space-text2img": {
+      "type": "hf-gradio",
+      "url": "https://your-name-your-anime-space.hf.space",
+      "api_name": "infer",
+      "args_template": ["{prompt}", "{negative_prompt}", "{width}", "{height}", "{steps}", "{seed}", "{cfg}"],
+      "cfg": 5.5,
+      "negative_prompt": "lowres, bad anatomy, cropped, multiple views, text, watermark"
+    },
+    "my-hf-space-img2img": {
+      "type": "hf-gradio",
+      "url": "https://your-name-your-img2img-space.hf.space",
+      "api_name": "generate",
+      "args_template": ["{image}", "{prompt}", "{steps}", "{seed}"],
+      "denoise": 0.78
+    },
+    "hf-flux-dev": {
+      "type": "hf-inference",
+      "model_id": "black-forest-labs/FLUX.1-dev",
+      "cfg": 3.5,
+      "token_env": "HF_TOKEN"
+    },
+    "local-animagine-xl": {
+      "type": "local-diffusers",
+      "model_path": "cagliostrolab/animagine-xl-4.0",
+      "dtype": "bfloat16",
+      "cpu_offload": true,
+      "cfg": 5.0,
+      "negative_prompt": "lowres, bad hands, cropped, text, watermark, split view"
+    },
+    "local-comfyui-custom": {
+      "type": "comfyui",
+      "url": "http://127.0.0.1:8188",
+      "workflow_template": "config/my_comfy_workflow_api.json",
+      "cfg": 4.5,
+      "denoise": 0.85
+    },
+    "openai-compat-image": {
+      "type": "openai-compat",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-image-1",
+      "api_key_env": "OPENAI_API_KEY",
+      "size": "1024x1536"
+    },
+    "custom-python-script": {
+      "type": "custom-cmd",
+      "command": ["{python}", "scripts/my_generator.py", "--mode", "{gen_mode}", "--prompt-file", "{prompt_file}", "--reference", "{reference}", "--width", "{width}", "--height", "{height}", "--output", "{output}"]
+    }
+  }
+}

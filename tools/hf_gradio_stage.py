@@ -16,12 +16,21 @@ from psd_workflow import (RAW_TAGS, approved, frozen, job_dir, load_run, read, s
 from hf_spaces import unpack_split, ST_REVISIONS  # noqa: E402
 
 ST_COMMIT = 'df019de5129d6c4b406587a14c3501669441a783'
-MAX_QWEN_CALLS = 2
 GRADIO_SPACES = {
     'qwen': 'https://rrnadesu-live2d-qwen-zerogpu.hf.space',
     'seethrough': 'https://rrnadesu-live2d-seethrough-zerogpu.hf.space',
 }
 SPACE_ENV = {'qwen': 'LIVE2D_HF_QWEN_SPACE', 'seethrough': 'LIVE2D_HF_SEETHROUGH_SPACE'}
+
+
+def _max_attempts(plan):
+    env_val = os.environ.get('LIVE2D_MAX_GEN_ATTEMPTS', '').strip()
+    if env_val:
+        try:
+            return max(0, int(env_val))
+        except ValueError:
+            pass
+    return max(0, int(plan.get('max_attempts', 0) or 0))
 
 
 def count_qwen_attempts(run, exclude_dir=None):
@@ -55,6 +64,12 @@ def run_hf(argv, log_path):
 
 def base(project):
     run, plan = load_run(project)
+    gen_mode = plan.get('gen_mode', 'default')
+    ptype = ((plan.get('provider') or {}).get('type') or 'qwen-default').strip().lower()
+    if gen_mode == 'direct' or ptype != 'qwen-default':
+        from psd_workflow import qwen_batch
+        qwen_batch(run, 'base')
+        return 0
     jobs = [item for item in plan['jobs'] if item['kind'] == 'base']
     if len(jobs) != 1:
         raise SystemExit('This native-front plan must contain exactly one base job')
@@ -72,8 +87,9 @@ def base(project):
             print(item['id'] + ': reused verified HF Qwen result', flush=True)
             return 0
         raise SystemExit(item['id'] + ': existing attempt is incomplete; inspect it and use a new attempt')
-    if item['attempt'] > MAX_QWEN_CALLS or count_qwen_attempts(run, exclude_dir=d) >= MAX_QWEN_CALLS:
-        raise SystemExit(f"{item['id']}: Qwen call limit reached (max {MAX_QWEN_CALLS} calls per project; 3+ calls are forbidden)")
+    limit = _max_attempts(plan)
+    if limit > 0 and (item['attempt'] > limit or count_qwen_attempts(run, exclude_dir=d) >= limit):
+        raise SystemExit(f"{item['id']}: generation attempt limit reached (max_attempts={limit})")
     (d / 'prompt.txt').write_text(item['prompt'], encoding='utf-8')
     space_url = hf('qwen')
     started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())

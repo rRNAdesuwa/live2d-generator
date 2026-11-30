@@ -60,25 +60,24 @@ def _painterly_brush_field(h: int, w: int, seed: int = 42) -> tuple[np.ndarray, 
 def _eval_lip_curves_canon(nx: np.ndarray, open_y: float = 1.0, form: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     """Return canonical (y_upper, y_lower) offsets relative to CANON_CY for normalized x in [-1, 1]."""
     ax = np.clip(np.abs(nx), 0.0, 1.0)
-    # Smooth expressive anime arch: full and cute near center, crisp delicate tuck at corners
-    dome_upper = np.power(np.maximum(0.0, 1.0 - ax * ax), 0.70)
-    dome_lower = np.power(np.maximum(0.0, 1.0 - np.power(ax, 2.25)), 0.76)
-    # Subtle anime Cupid's bow inflection at upper lip center
-    cupid = 0.052 * np.exp(-((ax / 0.21) ** 2))
+    # Soft superelliptical dome (exponent 0.44 on 1-ax^2): vertical-tangent rounded anime corners
+    # (NO hexagonal plateau, NO sharp < > needle corners when paired with corner-dense lip mesh!).
+    dome_upper = np.power(np.maximum(0.0, 1.0 - ax * ax), 0.45)
+    dome_lower = np.power(np.maximum(0.0, 1.0 - np.power(ax, 2.1)), 0.44)
 
     # Closed mouth curve baseline:
-    #   form = +1 (happy smile): corners lift UP (-y) smoothly like classic anime U-smile
-    #   form =  0 (neutral): very gentle soft curve
-    #   form = -1 (pout/sad): corners dip DOWN (+y), center arches gently UP (-y)
-    smile_lift = -24.0 * form
+    #   - When closed (open_y=0): cute classic anime smile (form=+1 -> corners lift -18, form=-1 -> +18).
+    #   - As mouth opens (open_y->1): soften corner lift (-18 -> -8) so open_smile keeps a high,
+    #     youthful arched upper lip instead of a low/flat smug grin.
+    smile_lift = (-18.0 * (1.0 - 0.55 * open_y)) * form
     neutral_arch = -2.5
-    y_closed = neutral_arch * (1.0 - ax * ax) + smile_lift * (ax ** 1.65) - 3.5 * form * (1.0 - ax * ax)
+    y_closed = neutral_arch * (1.0 - ax * ax) + smile_lift * (ax ** 1.65)
 
-    # Opening heights above and below the closed line:
-    up_amp = (52.0 - 18.0 * form + 14.0 * max(0.0, -form)) * open_y
-    lo_amp = (88.0 + 28.0 * form - 6.0 * max(0.0, -form)) * open_y
+    # Lifted, youthful anime opening heights (upper lip lifts cleanly on neutral & smile; soft round O on pout)
+    up_amp = (64.0 + 4.0 * form - 6.0 * max(0.0, -form)) * open_y
+    lo_amp = (68.0 + 10.0 * form - 6.0 * max(0.0, -form)) * open_y
 
-    y_upper = y_closed - up_amp * (dome_upper - cupid * open_y)
+    y_upper = y_closed - up_amp * dome_upper
     y_lower = y_closed + lo_amp * dome_lower
     return y_upper, y_lower
 
@@ -367,39 +366,38 @@ def extract_character_skinned_lips(
     # Neutral closed lip curve y_closed(nx) with tiny hand-drawn organic flow
     y_closed = -2.5 * (1.0 - np.clip(ax, 0.0, 1.0) ** 2) + 0.35 * fine
 
-    # Soft crescent-shaped feathered skin skirts (Mao/Hiyori style!)
-    rx_u = (nx / 1.98) ** 2
-    ry_u = (np.maximum(0.0, y_closed - dy) / 145.0) ** 2
-    outer_feather_u = 1.0 - _smoothstep(0.55, 0.98, np.sqrt(rx_u + ry_u))
-    cut_upper = _smoothstep(-1.0, 1.0, (y_closed + 0.9) - dy)
+    # Soft crescent-shaped feathered skin skirts with wide 100%-opaque core
+    # so closed/narrowed skin lips completely mask the generous static oral cavity behind them
+    # and seal airtight (+2.5px overlap) across y_closed when closed.
+    rx_u = (nx / 2.32) ** 2
+    ry_u = (np.maximum(0.0, y_closed - dy) / 172.0) ** 2
+    outer_feather_u = 1.0 - _smoothstep(0.76, 0.99, np.sqrt(rx_u + ry_u))
+    cut_upper = _smoothstep(-1.0, 1.0, (y_closed + 2.5) - dy)
     alpha_u = outer_feather_u * cut_upper
 
-    rx_l = (nx / 1.98) ** 2
-    ry_l = (np.maximum(0.0, dy - y_closed) / 148.0) ** 2
-    outer_feather_l = 1.0 - _smoothstep(0.55, 0.98, np.sqrt(rx_l + ry_l))
-    cut_lower = _smoothstep(-1.0, 1.0, dy - (y_closed - 0.9))
+    rx_l = (nx / 2.32) ** 2
+    ry_l = (np.maximum(0.0, dy - y_closed) / 182.0) ** 2
+    outer_feather_l = 1.0 - _smoothstep(0.76, 0.99, np.sqrt(rx_l + ry_l))
+    cut_lower = _smoothstep(-1.0, 1.0, dy - (y_closed - 2.5))
     alpha_l = outer_feather_l * cut_lower
 
-    # === UPPER LIP: Calligraphic G-pen brushwork (thick warm press near corners, airy delicate center!) ===
-    in_lip_x = 1.0 - _smoothstep(0.95, 1.03, ax)
-    # Mao/Hiyori signature G-pen weight profile:
-    #   Center (ax=0): delicate ~2.6px
-    #   Mid-flanks (ax≈0.68): confident calligraphic swell ~6.4px
-    #   Corner tips (ax→1.0): sharp graceful tapered point ~1.8px
-    flank_swell = np.exp(-(((ax - 0.70) / 0.28) ** 2))
-    tip_taper = np.sqrt(np.maximum(0.0, 1.0 - np.clip((ax - 0.82) / 0.20, 0.0, 1.0) ** 2))
-    thick_u = (2.6 + 4.4 * flank_swell + 0.45 * fine) * (0.28 + 0.72 * tip_taper)
+    # === UPPER LIP: Calligraphic G-pen brushwork with soft rounded corner fade (no pointy whiskers!) ===
+    in_lip_x = 1.0 - _smoothstep(0.80, 0.955, ax)
+    flank_swell = np.exp(-(((ax - 0.60) / 0.25) ** 2))
+    tip_taper = np.sqrt(np.maximum(0.0, 1.0 - np.clip((ax - 0.68) / 0.275, 0.0, 1.0) ** 2))
+    thick_u = (2.8 + 3.4 * flank_swell + 0.40 * fine) * (0.18 + 0.82 * tip_taper)
 
     d_up = y_closed - dy  # positive upward into upper lip
     stroke_u = in_lip_x * _smoothstep(-0.8, 0.9, d_up + 0.8) * (1.0 - _smoothstep(thick_u - 1.0, thick_u + 1.1, d_up))
-    # Subtle warm ink density modulation: deeper at corner presses, slightly softer & warmer at center!
+    # Subtle warm ink density modulation: deeper at flank presses, slightly softer & warmer at center!
     center_warmth = 0.74 + 0.26 * _smoothstep(0.12, 0.65, ax)
     # Soft coral-peach watercolor lip halo just above upper lip line
     halo_u = in_lip_x * _smoothstep(-0.5, 3.0, d_up) * (1.0 - _smoothstep(thick_u, thick_u + 14.0, d_up)) * (0.85 + 0.15 * broad)
-    # Tiny soft corner commissure shadow at left/right mouth corners
+    # Keep corner dimple strictly inside ax < 0.93 so no dark whisker pokes outside rounded open corners
     corner_dimple = (
-        np.exp(-(((ax - 0.96) / 0.12) ** 2))
-        * np.exp(-(((d_up - 1.5) / 7.5) ** 2))
+        np.exp(-(((ax - 0.86) / 0.09) ** 2))
+        * np.exp(-(((d_up - 1.5) / 6.5) ** 2))
+        * (1.0 - _smoothstep(0.88, 0.96, ax))
     )
 
     # Harmonize blush/tint colors to the character's own skin luminance!

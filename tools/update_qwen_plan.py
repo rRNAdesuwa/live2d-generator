@@ -55,8 +55,9 @@ def update(project, spec_path):
             if reviews.get(job['id'], {}).get('status') != 'reject':
                 raise ValueError('Only a reviewed, rejected attempt can be revised: ' + job['id'])
             job['attempt'] += 1
-            if plan.get('route') == 'native-front' and job['attempt'] > 2:
-                raise ValueError('Qwen call limit: at most 2 Qwen calls per project (attempt > 2 is forbidden).')
+            limit = int(plan.get('max_attempts', 0) or 0)
+            if limit > 0 and job['attempt'] > limit:
+                raise ValueError(f'Generation attempt limit reached (max_attempts={limit}).')
             if job_dir(project, job).exists():
                 raise FileExistsError('The next attempt already exists.')
         job['prompt'] = (change.get('prefix', '') + change.get('prompt', job['prompt'])
@@ -68,8 +69,9 @@ def update(project, spec_path):
     shutil.copyfile(plan_path, history / 'plan.json')
     shutil.copyfile(spec_path, history / 'revision.json')
     ref = project / 'raw/config/qwen_reference.png'
-    shutil.copyfile(ref, history / 'qwen_reference.png')
-    if canvas:
+    if ref.is_file():
+        shutil.copyfile(ref, history / 'qwen_reference.png')
+    if canvas and plan.get('input'):
         original = ImageOps.exif_transpose(Image.open(plan['input'])).convert('RGBA')
         # Preserve the complete user reference; its lower legs are outside the input.
         original.thumbnail((int(width * .92), int(height * .92)), Image.Resampling.LANCZOS)
@@ -87,7 +89,7 @@ def update(project, spec_path):
     for job in draft['jobs']:
         (project / 'raw/config' / (job['id']+'_prompt.txt')).write_text(job['prompt'], encoding='utf-8')
     write(history / 'result.json', {'status': 'applied', 'new_plan_sha256': sha(plan_path),
-                                  'reference_sha256': sha(ref), 'tool_sha256': sha(Path(__file__))})
+                                  'reference_sha256': sha(ref) if ref.is_file() else None, 'tool_sha256': sha(Path(__file__))})
     print('Applied explicit plan revision; prior evidence retained at ' + str(history))
 
 
