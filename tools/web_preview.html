@@ -256,7 +256,10 @@ canvas#view:active { cursor: grabbing; }
         </div>
 
         <div class="sec card">
-          <div class="sec-title"><span>3. 输入素材与角色设定</span></div>
+          <div class="sec-title">
+            <span>3. 输入素材与角色设定</span>
+            <button id="btnNewBlankProject" class="btn" style="padding:2px 7px;font-size:11px;" title="清空右侧当前项目视图并准备新建空白项目">➕ 开新项目</button>
+          </div>
           <div class="row">
             <label>项目名称</label>
             <input id="inpProject" type="text" placeholder="留空自动生成，如 girl_01">
@@ -281,11 +284,20 @@ canvas#view:active { cursor: grabbing; }
               <option value="960x1664">960 × 1664（标准竖版全身）</option>
             </select>
           </div>
-          <button id="btnStartGen" class="btn primary" style="width:100%;padding:9px;font-size:13px;">🚀 创建项目并开始生图</button>
+          <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:6px;">
+            <button id="btnCreateOnly" class="btn" style="padding:8px;font-size:12px;" title="仅初始化项目目录与参考图，不立即触发算力生图">📁 仅创建项目</button>
+            <button id="btnStartGen" class="btn primary" style="padding:8px;font-size:12.5px;">🚀 开始生图</button>
+          </div>
         </div>
 
         <div class="sec">
-          <div class="sec-title"><span>已有项目切换</span><button id="btnRefreshProjects" class="btn" style="padding:3px 7px;font-size:11px;">刷新</button></div>
+          <div class="sec-title">
+            <span>已有项目切换</span>
+            <span style="display:inline-flex;gap:4px;">
+              <button id="btnNewProjQuick" class="btn" style="padding:2px 7px;font-size:11px;">➕ 新建</button>
+              <button id="btnRefreshProjects" class="btn" style="padding:2px 7px;font-size:11px;">刷新</button>
+            </span>
+          </div>
           <select id="existingProjectSelect"></select>
         </div>
       </aside>
@@ -1130,8 +1142,43 @@ $('#btnStopJob').onclick = async () => {
   }
 };
 
-$('#btnStartGen').onclick = async () => {
-  const payload = {
+function enterNewProjectDraft() {
+  if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
+  studioState.activeProject = null;
+  studioState.selectedAttempt = null;
+  studioState.uploadedPath = null;
+  studioState.userExpandedCompare = false;
+  $('#existingProjectSelect').value = '';
+  $('#inpProject').value = '';
+  $('#inpDesignPrompt').value = '';
+  $('#uploadPreview').src = '';
+  $('#uploadPreview').style.display = 'none';
+  $('#dropzoneHint').textContent = '点击或拖拽上传角色参考图（PNG / JPG / WEBP）';
+  $('#curProjTitle').textContent = '✨ 新建项目（未创建）';
+  $('#curProjBadges').innerHTML = '<span class="badge accent">草稿模式 · 不会自动开始生图</span>';
+  renderTokenHud(null);
+  setCompareStageHidden(false);
+  $('#refBoxBody').dataset.rel = '';
+  $('#refBoxBody').innerHTML = '<div class="empty-hint">上传参考图后在此预览（点击「📁 仅创建项目」可先建项不生图，或直接点「🚀 开始生图」）</div>';
+  $('#refMeta').textContent = '—';
+  refPanZoom.reset();
+  $('#attemptStrip').dataset.sig = '';
+  $('#attemptStrip').innerHTML = '<div style="color:var(--muted);font-size:12px;">新项目尚未生成立绘</div>';
+  renderAttemptImage(null);
+  $('#gatePanel').style.display = 'none';
+  $('#btnRunSplit').disabled = true;
+  $('#autoPipeBar').style.display = 'none';
+  $('#jobStatusBadge').className = 'badge';
+  $('#jobStatusBadge').textContent = '空闲';
+  $('#studioLog').textContent = '已进入新建项目模式：填写项目名并上传参考图后，可点「📁 仅创建项目」先建项，或直接点「🚀 开始生图」。';
+  $('#inpProject').focus();
+}
+
+$('#btnNewBlankProject').onclick = enterNewProjectDraft;
+$('#btnNewProjQuick').onclick = enterNewProjectDraft;
+
+function buildCreatePayload() {
+  return {
     project: $('#inpProject').value.trim(),
     gen_mode: studioState.genMode,
     provider: $('#providerSelect').value,
@@ -1140,7 +1187,77 @@ $('#btnStartGen').onclick = async () => {
     canvas: $('#selCanvas').value,
     compute_backend: $('#selComputeBackend').value,
   };
+}
+
+$('#btnCreateOnly').onclick = async () => {
+  const payload = buildCreatePayload();
   $('#autoPipeBar').style.display = 'block';
+  $('#pipePhaseBadge').className = 'badge accent';
+  $('#pipePhaseBadge').textContent = '创建中';
+  $('#pipeDetailBanner').textContent = '⏳ 正在初始化项目目录与参考图（不启动生图）…';
+  $('#studioLog').textContent = '正在创建项目…';
+  try {
+    const res = await fetch('/api/studio/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(r => r.json());
+    if (!res.ok) {
+      $('#pipePhaseBadge').className = 'badge warn';
+      $('#pipePhaseBadge').textContent = '创建失败';
+      $('#pipeDetailBanner').textContent = '❌ 创建项目失败：' + res.error;
+      appendStudioLog('创建项目失败: ' + res.error);
+      return;
+    }
+    if (res.renamed_from) {
+      appendStudioLog(`原项目名 "${res.renamed_from}" 已存在，已自动新建为 "${res.project}"（不覆盖旧数据）`);
+    }
+    $('#inpProject').value = res.project;
+    studioState.uploadedPath = null;
+    await refreshProjects(res.project);
+    $('#autoPipeBar').style.display = 'block';
+    $('#pipePhaseBadge').className = 'badge ok';
+    $('#pipePhaseBadge').textContent = '已创建';
+    $('#pipeElapsedBadge').textContent = '就绪';
+    $('#pipeDetailBanner').textContent = `✅ 项目「${res.project}」已创建完成（尚未调用 GPU 生图）。确认参考图与用卡设置无误后，点击左侧「🚀 开始生图」即可开始。`;
+    appendStudioLog(`✅ 已创建项目 ${res.project}（未开始生图）。点击「🚀 开始生图」可随时启动。`);
+  } catch (err) {
+    $('#pipeDetailBanner').textContent = '❌ 创建请求失败：' + err.message;
+    appendStudioLog('创建请求异常: ' + err.message);
+  }
+};
+
+$('#btnStartGen').onclick = async () => {
+  // If user is currently viewing an already-created project that has no new upload & matches inpProject,
+  // start generation directly on that existing project instead of duplicating it!
+  const typedName = $('#inpProject').value.trim();
+  const canRunExisting = Boolean(
+    studioState.activeProject
+    && !studioState.uploadedPath
+    && (!typedName || typedName === studioState.activeProject)
+  );
+  $('#autoPipeBar').style.display = 'block';
+  if (canRunExisting) {
+    $('#pipeDetailBanner').textContent = `⏳ 正在为项目「${studioState.activeProject}」提交生图任务…`;
+    $('#studioLog').textContent = `正在为已有项目 ${studioState.activeProject} 启动生图任务…`;
+    const res = await fetch('/api/studio/generate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: studioState.activeProject,
+        design_prompt: $('#inpDesignPrompt').value.trim(),
+        compute_backend: $('#selComputeBackend').value,
+      }),
+    }).then(r => r.json());
+    if (!res.ok) {
+      $('#pipeDetailBanner').textContent = '❌ 启动失败：' + res.error;
+      appendStudioLog('启动失败: ' + res.error);
+      return;
+    }
+    appendStudioLog(`已为项目 ${res.project} 开始生图任务 ${res.job_id}`);
+    pollJob(res.job_id, res.project);
+    return;
+  }
+
+  const payload = buildCreatePayload();
   $('#pipeDetailBanner').textContent = '⏳ 正在创建项目目录并提交任务…';
   $('#studioLog').textContent = '正在创建项目并提交任务…';
   const res = await fetch('/api/studio/create_generate', {
@@ -1156,6 +1273,7 @@ $('#btnStartGen').onclick = async () => {
     $('#inpProject').value = res.project;
     appendStudioLog(`原项目名 "${res.renamed_from}" 已存在，已自动新建为 "${res.project}"（不覆盖旧数据）`);
   }
+  studioState.uploadedPath = null;
   appendStudioLog(`已创建项目 ${res.project}，开始执行任务 ${res.job_id}`);
   pollJob(res.job_id, res.project);
 };

@@ -403,9 +403,10 @@ def start_server(
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
 
-            if url == '/api/studio/create_generate':
+            if url in ('/api/studio/create', '/api/studio/create_generate'):
                 try:
                     import re as _re
+                    start_gen = (url == '/api/studio/create_generate') and (payload.get('start_generate', True) is not False)
                     raw_proj = (payload.get('project') or '').strip()
                     if raw_proj:
                         safe_base = _re.sub(r'[^A-Za-z0-9_-]+', '_', raw_proj).strip('_-')[:48] or f'char_{time.strftime("%m%d_%H%M%S")}'
@@ -448,6 +449,16 @@ def start_server(
                         self._send_json(400, {'ok': False, 'stage': 'new', 'error': r1['stderr'] or r1['stdout']})
                         return
 
+                    if not start_gen:
+                        self._send_json(200, {
+                            'ok': True,
+                            'project': project,
+                            'renamed_from': renamed_from,
+                            'created_only': True,
+                            'plan_stdout': r1['stdout'],
+                        })
+                        return
+
                     # Only auto-compose prompt via API key when the user left design_prompt blank.
                     compose_opts = None
                     user_prompt_txt = (payload.get('design_prompt') or '').strip()
@@ -473,6 +484,50 @@ def start_server(
                         'job_id': job['job_id'],
                         'plan_stdout': r1['stdout'],
                     })
+                except Exception as exc:
+                    self._send_json(400, {'ok': False, 'error': str(exc)})
+                return
+
+            if url == '/api/studio/generate':
+                try:
+                    project = (payload.get('project') or '').strip()
+                    if not project or not (WORKSPACE / project / 'raw/config/plan.json').is_file():
+                        self._send_json(400, {'ok': False, 'error': '请先创建一个包含参考图/设定的项目，再开始生图'})
+                        return
+                    run_p = WORKSPACE / project
+                    plan_d = json.loads((run_p / 'raw/config/plan.json').read_text(encoding='utf-8-sig'))
+                    gen_mode = plan_d.get('gen_mode') or 'default'
+                    compute_backend = (payload.get('compute_backend') or '').strip()
+                    if not compute_backend:
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
+                    extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
+
+                    compose_opts = None
+                    user_prompt_txt = (payload.get('design_prompt') or '').strip()
+                    has_custom_prompt = bool(user_prompt_txt) or ('角色自定义设计要求：' in ((plan_d.get('jobs') or [{}])[0].get('prompt') or ''))
+                    if gen_mode != 'direct' and not has_custom_prompt and payload.get('ds_compose_prompt', True):
+                        ref_img = run_p / 'raw/config/qwen_reference.png'
+                        compose_opts = {
+                            'input_path': str(ref_img) if ref_img.is_file() else '',
+                            'user_notes': '',
+                        }
+                    elif user_prompt_txt and gen_mode != 'direct':
+                        # Apply any prompt text the user edited before clicking Start Generate
+                        cur_prompt = (plan_d['jobs'][0].get('prompt') or '')
+                        if not cur_prompt.startswith('角色自定义设计要求：'):
+                            plan_d['jobs'][0]['prompt'] = f'角色自定义设计要求：{user_prompt_txt}\n' + cur_prompt
+                            (run_p / 'raw/config/plan.json').write_text(json.dumps(plan_d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                            (run_p / 'raw/config/base_open_prompt.txt').write_text(plan_d['jobs'][0]['prompt'], encoding='utf-8')
+
+                    job = runner.start_async(
+                        'generate',
+                        project,
+                        [['generate', '--run', str(run_p), '--stage', 'base']],
+                        extra_env=extra_env,
+                        auto_chain_pipeline=False,
+                        compose_prompt_opts=compose_opts,
+                    )
+                    self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id']})
                 except Exception as exc:
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
