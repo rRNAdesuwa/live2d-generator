@@ -38,6 +38,8 @@ ENV_KEYS = (
     'LIVE2D_AGENT_API_KEY',
     'HF_TOKEN',
     'LIVE2D_HF_BACKEND',
+    'LIVE2D_KAGGLE_URL',
+    'LIVE2D_KAGGLE_TOKEN',
 )
 
 
@@ -82,6 +84,8 @@ def get_env_status() -> dict:
         except Exception:
             hf_cached = False
     hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'local'
+    kaggle_url = os.environ.get('LIVE2D_KAGGLE_URL') or file_vals.get('LIVE2D_KAGGLE_URL') or ''
+    kaggle_token = os.environ.get('LIVE2D_KAGGLE_TOKEN') or file_vals.get('LIVE2D_KAGGLE_TOKEN') or ''
     return {
         'env_file_exists': ENV_FILE.is_file(),
         'agent_api_base': api_base,
@@ -91,6 +95,9 @@ def get_env_status() -> dict:
         'hf_token_set': bool(hf_token or hf_cached),
         'hf_token_masked': _mask_secret(hf_token) if hf_token else ('(已登录本机 HF 缓存)' if hf_cached else ''),
         'hf_backend': hf_backend,
+        'kaggle_url': kaggle_url,
+        'kaggle_token_set': bool(kaggle_token),
+        'kaggle_token_masked': _mask_secret(kaggle_token),
     }
 
 
@@ -102,7 +109,7 @@ def save_env_values(updates: dict) -> dict:
         if k in updates and updates[k] is not None:
             val = str(updates[k]).strip()
             # Ignore empty secret fields so user doesn't accidentally wipe existing key when editing base URL
-            if k in ('LIVE2D_AGENT_API_KEY', 'HF_TOKEN') and val == '':
+            if k in ('LIVE2D_AGENT_API_KEY', 'HF_TOKEN', 'LIVE2D_KAGGLE_TOKEN') and val == '':
                 continue
             clean_updates[k] = val
             if val:
@@ -157,6 +164,171 @@ def _safe_project_dir(project: str) -> Path:
     return p
 
 
+def detect_project_checkpoints(project: str | Path) -> dict:
+    """Inspect real disk artifacts to find the exact last completed checkpoint and next stage to resume."""
+    run = project if isinstance(project, Path) else _safe_project_dir(str(project))
+    plan_path = run / 'raw/config/plan.json'
+    if not plan_path.is_file():
+        return {'exists': False, 'next_stage': 'new', 'next_stage_label': '尚未创建项目', 'can_resume': False}
+
+    plan = json.loads(plan_path.read_text(encoding='utf-8-sig'))
+    review_path = run / 'processed/config/review.json'
+    reviews = json.loads(review_path.read_text(encoding='utf-8-sig')) if review_path.is_file() else {}
+    base_job = next((j for j in plan.get('jobs', []) if j.get('kind') == 'base'), None) or {}
+    vid = base_job.get('id', 'base_open')
+    cur_attempt = int(base_job.get('attempt', 1))
+
+    # Find latest generated image (prefer cur_attempt if present, else highest completed aNN)
+    gen_root = run / 'raw/generated' / vid
+    gen_att = cur_attempt
+    gen_img = gen_root / f'a{cur_attempt:02d}/qwen.png'
+    if not gen_img.is_file() and gen_root.is_dir():
+        for adir in sorted(gen_root.glob('a*'), reverse=True):
+            if adir.is_dir() and adir.name[1:].isdigit() and (adir / 'qwen.png').is_file():
+                gen_att = int(adir.name[1:])
+                gen_img = adir / 'qwen.png'
+                break
+    has_gen = gen_img.is_file()
+
+    # Check approval
+    rev = reviews.get(vid, {})
+    gen_meta = gen_img.with_name('qwen.json')
+    gen_sha = None
+    if gen_meta.is_file():
+        try:
+            gen_sha = json.loads(gen_meta.read_text(encoding='utf-8-sig')).get('output_sha256')
+        except Exception:
+            pass
+    user_approved = bool(
+        (rev.get('user_approved') and (not gen_sha or rev.get('user_approved_sha256') == gen_sha))
+        or rev.get('status') == 'accept'
+    )
+
+    # Check split (check gen_att first, fallback to cur_attempt)
+    split_att = gen_att
+    split_root = run / 'raw/splited' / vid / f'a{split_att:02d}'
+    if not (split_root / 'qwen/face.png').is_file() and split_att != cur_attempt:
+        alt_sr = run / 'raw/splited' / vid / f'a{cur_attempt:02d}'
+        if (alt_sr / 'qwen/face.png').is_file():
+            split_att = cur_attempt
+            split_root = alt_sr
+    has_split = bool((split_root / 'qwen/face.png').is_file() and (split_root / 'qwen/eyewhite.png').is_file())
+
+    # Check Ultra-4K upgrade
+    hires_dir = split_root / 'qwen_hires_3840'
+    has_ultra4k = bool((hires_dir / 'face.png').is_file() and (hires_dir / 'front hair.png').is_file())
+
+    # Check PSD + auto_materials
+    materials_path = run / 'rigging/config' / f'auto_materials_a{split_att:02d}.json'
+    if not materials_path.is_file():
+        cands = sorted((run / 'rigging/config').glob('auto_materials_a*.json'), key=lambda p: p.stat().st_mtime, reverse=True) if (run / 'rigging/config').is_dir() else []
+        if cands:
+            materials_path = cands[0]
+    psd_path = None
+    has_psd = False
+    if materials_path.is_file():
+        try:
+            md = json.loads(materials_path.read_text(encoding='utf-8-sig'))
+            pp = Path(md.get('psd') or '')
+            if pp.is_file():
+                psd_path = pp
+                has_psd = True
+        except Exception:
+            pass
+
+    # Check final rigged runtime model3.json (prefer rigging/final_ds_*/runtime/*.model3.json)
+    model3_path = None
+    final_cmo3 = None
+    rig_root = run / 'rigging'
+    if rig_root.is_dir():
+        final_dirs = sorted(
+            [p for p in rig_root.glob('final_ds_*') if p.is_dir()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for fd in final_dirs:
+            rt_models = sorted((fd / 'runtime').glob('*.model3.json')) if (fd / 'runtime').is_dir() else []
+            if rt_models:
+                m3 = rt_models[0]
+                if any((fd / 'runtime').glob('*.moc3')):
+                    model3_path = m3
+                    cmo_cands = sorted(fd.glob('*.cmo3'))
+                    final_cmo3 = cmo_cands[0] if cmo_cands else None
+                    break
+    has_rig = model3_path is not None
+
+    # Check SDK verify sheet for the latest final_ds_* run
+    verify_sheet = None
+    if model3_path is not None:
+        fd = model3_path.parent.parent
+        for vd in sorted(fd.glob('sdk_verify_ds*'), key=lambda p: p.stat().st_mtime, reverse=True):
+            sp = vd / 'sdk_verify_sheet.png'
+            if sp.is_file():
+                verify_sheet = sp
+                break
+    has_verify = verify_sheet is not None
+
+    waiting_approval = bool(plan.get('require_user_approval') and has_gen and not user_approved and not has_split)
+
+    if not has_gen:
+        next_stage, next_label = 'generate', '第 2 步：生成正面立绘'
+    elif waiting_approval:
+        next_stage, next_label = 'user_review', '第 3 步：确认立绘并进入拆层'
+    elif not has_split:
+        next_stage, next_label = 'split', '第 4 步：SeeThrough 原生拆层'
+    elif not has_ultra4k:
+        next_stage, next_label = 'qa', '第 5 步：拆层质检与 Ultra-4K 升清'
+    elif not has_psd:
+        next_stage, next_label = 'psd', '第 6 步：封装 Ultra-4K PSD 与材料表'
+    elif not has_rig:
+        next_stage, next_label = 'rig', '第 7 步：Cubism 原生自动绑定与导出'
+    elif not has_verify:
+        next_stage, next_label = 'verify', '第 8 步：官方 SDK 实拍验收与载入预览'
+    else:
+        next_stage, next_label = 'completed', '全部步骤已完成'
+
+    completed_stages = []
+    if has_gen:
+        completed_stages.append('generate')
+    if user_approved or has_split:
+        completed_stages.append('user_review')
+    if has_split:
+        completed_stages.append('split')
+    if has_ultra4k:
+        completed_stages.append('qa')
+    if has_psd:
+        completed_stages.append('psd')
+    if has_rig:
+        completed_stages.append('rig')
+    if has_verify:
+        completed_stages.append('verify')
+
+    return {
+        'exists': True,
+        'attempt': split_att,
+        'has_gen': has_gen,
+        'gen_image': str(gen_img) if has_gen else None,
+        'user_approved': user_approved,
+        'waiting_user_approval': waiting_approval,
+        'has_split': has_split,
+        'split_dir': str(split_root) if has_split else None,
+        'has_ultra4k': has_ultra4k,
+        'hires_dir': str(hires_dir) if has_ultra4k else None,
+        'has_psd': has_psd,
+        'psd_path': str(psd_path) if psd_path else None,
+        'materials_path': str(materials_path) if has_psd else None,
+        'has_rig': has_rig,
+        'final_cmo3': str(final_cmo3) if final_cmo3 else None,
+        'model3_path': str(model3_path) if model3_path else None,
+        'has_verify': has_verify,
+        'verify_sheet': str(verify_sheet) if verify_sheet else None,
+        'completed_stages': completed_stages,
+        'next_stage': next_stage,
+        'next_stage_label': next_label,
+        'can_resume': next_stage != 'completed',
+    }
+
+
 def get_project_status(project: str) -> dict:
     run = _safe_project_dir(project)
     plan_path = run / 'raw/config/plan.json'
@@ -197,6 +369,7 @@ def get_project_status(project: str) -> dict:
     user_approved = bool(rev.get('user_approved') and latest_sha and rev.get('user_approved_sha256') == latest_sha)
     waiting_approval = bool(plan.get('require_user_approval') and attempts and not user_approved)
 
+    ckpt = detect_project_checkpoints(run)
     return {
         'project': project,
         'exists': True,
@@ -212,9 +385,10 @@ def get_project_status(project: str) -> dict:
         'attempts': attempts,
         'latest_image_rel': attempts[-1]['image_rel'] if attempts else None,
         'review': rev,
-        'split_completed': split_receipt.is_file(),
+        'split_completed': split_receipt.is_file() or bool(ckpt.get('has_split')),
         'pipeline_audit': audit,
         'token_usage': tok_usage,
+        'checkpoints': ckpt,
     }
 
 
@@ -935,6 +1109,36 @@ def select_best_qwen_attempt_with_ds(ref_image: Path | None, candidates: list[tu
 
 
 _TOKEN_LOCK = threading.Lock()
+_LOCAL_GPU_LOCK = threading.Lock()
+
+
+class _LocalGpuGuard:
+    """Serialize local CUDA steps across projects so two local GPU workers never thrash 16GB VRAM."""
+
+    def __init__(self, enabled: bool, rec: dict | None = None, log_fn=None):
+        self.enabled = enabled
+        self.rec = rec
+        self.log_fn = log_fn
+        self._acquired = False
+
+    def __enter__(self):
+        if not self.enabled:
+            return self
+        if not _LOCAL_GPU_LOCK.acquire(blocking=False):
+            msg = '⏳ 另一项目正在占用本机显卡，自动排队等待显存释放（防止爆显存卡顿）…'
+            if self.rec is not None:
+                self.rec['step_detail'] = msg
+            if self.log_fn:
+                self.log_fn('[GPU Queue] ' + msg)
+            _LOCAL_GPU_LOCK.acquire()
+        self._acquired = True
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self._acquired:
+            _LOCAL_GPU_LOCK.release()
+            self._acquired = False
+        return False
 
 
 def _default_token_usage() -> dict:
@@ -1380,7 +1584,8 @@ class JobRunner:
             if extra_env:
                 env.update({k: str(v) for k, v in extra_env.items() if v is not None})
             hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
-            use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
+            use_kaggle = hf_mode in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2')
+            use_hf = (not use_kaggle) and hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
             try:
                 if kind == 'generate' and compose_prompt_opts:
                     rec['phase'] = 'prompt'
@@ -1428,9 +1633,10 @@ class JobRunner:
                     set_step('generate', 'running', f'第 2 步：{gpu_hint}，请耐心等待…')
                 for cmd in commands:
                     rec['logs'].append('$ psd_workflow.py ' + ' '.join(cmd))
-                    rc = self._run_subprocess_streaming(
-                        [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *cmd], env, rec
-                    )
+                    with _LocalGpuGuard(not use_hf and not use_kaggle, rec, lambda m: rec['logs'].append(m)):
+                        rc = self._run_subprocess_streaming(
+                            [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *cmd], env, rec
+                        )
                     if rc != 0:
                         if rec.get('cancelled'):
                             rec['status'] = 'stopped'
@@ -1617,8 +1823,16 @@ class JobRunner:
                 rec['logs'].append(f'[DeepSeek Vision QA] 重新生图失败 (rc={rc_gen})')
                 raise RuntimeError(f'Auto-revision generation failed with exit code {rc_gen}')
 
-    def _run_deepseek_autonomous_pipeline(self, project: str, rec: dict, env: dict):
+    def _run_deepseek_autonomous_pipeline(
+        self,
+        project: str,
+        rec: dict,
+        env: dict,
+        resume_from_checkpoints: bool = False,
+    ):
+        import importlib
         import auto_rig_pipeline as arp
+        arp = importlib.reload(arp)
 
         run = _safe_project_dir(project)
         rec['kind'] = 'autopipe'
@@ -1638,6 +1852,7 @@ class JobRunner:
                 snap = {
                     'job_id': rec.get('job_id'),
                     'project': project,
+                    'kind': rec.get('kind'),
                     'status': rec.get('status'),
                     'phase': rec.get('phase'),
                     'step_detail': rec.get('step_detail'),
@@ -1662,6 +1877,81 @@ class JobRunner:
         def log(msg: str):
             rec['logs'].append(msg)
 
+        ckpt = detect_project_checkpoints(run)
+        st = get_project_status(project)
+        attempt = int(ckpt.get('attempt') or st.get('current_attempt', 1))
+        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
+        use_kaggle = hf_mode in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2')
+        use_hf = (not use_kaggle) and hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
+        refine_backend = 'kaggle' if use_kaggle else ('hf' if use_hf else 'local')
+
+        if resume_from_checkpoints:
+            if ckpt.get('has_split'):
+                set_step('split', 'done')
+            if ckpt.get('has_ultra4k'):
+                set_step('qa', 'done')
+            if ckpt.get('has_psd'):
+                set_step('psd', 'done')
+            if ckpt.get('has_rig'):
+                set_step('rig', 'done')
+            if ckpt.get('has_verify'):
+                set_step('verify', 'done')
+            log(f'[Resume] 检测到断点状态：已完成={ckpt.get("completed_stages")}，将从「{ckpt.get("next_stage_label")}」继续…')
+
+            # Fast deterministic resume for post-PSD / post-Rig checkpoints (zero redundant GPU/LLM work)
+            if ckpt.get('has_rig') and ckpt.get('model3_path'):
+                m3 = Path(ckpt['model3_path']).resolve()
+                if not ckpt.get('has_verify'):
+                    rec['phase'] = 'verify'
+                    set_step('verify', 'running', '已复用已有绑定导出包，正在官方 Cubism WebGL2 SDK 中补做实拍验收…')
+                    vres = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
+                    if not vres.get('ok'):
+                        set_step('verify', 'failed', f'SDK 验收未通过：{vres.get("load_errors") or vres.get("error")}')
+                        rec['status'] = 'failed'
+                        rec['error'] = str(vres.get('load_errors') or vres.get('error') or 'SDK verify failed')
+                        return
+                if self.on_model_ready:
+                    self.on_model_ready(m3)
+                rec['model3'] = str(m3)
+                set_step('verify', 'done', '✅ 已从断点完成 SDK 验收并自动载入 Live2D 预览！')
+                log(f'[Resume] 已载入最终模型: {m3.name}')
+                rec['status'] = 'completed'
+                return
+
+            if ckpt.get('has_psd') and ckpt.get('materials_path'):
+                mat_p = Path(ckpt['materials_path']).resolve()
+                rec['phase'] = 'rig'
+                set_step('rig', 'running', f'已复用断点 4K PSD ({mat_p.name})，正在直接从 Cubism 原生自动绑定继续…')
+                rres = arp.run_cubism_native_rigging(run, mat_p, mouth_kind='normal', motion_level=10, log_fn=log)
+                if rec.get('cancelled'):
+                    rec['status'] = 'stopped'
+                    return
+                if not rres.get('ok') or not rres.get('model3'):
+                    set_step('rig', 'failed', f'Cubism 绑定失败：{rres.get("error") or rres.get("stage")}')
+                    rec['status'] = 'failed'
+                    rec['error'] = str(rres.get('error') or rres.get('stage') or 'rigging failed')
+                    return
+                set_step('rig', 'done')
+                m3 = Path(rres['model3']).resolve()
+                rec['phase'] = 'verify'
+                set_step('verify', 'running', '正在官方 Cubism WebGL2 SDK 中实播校验 8 组核心姿态…')
+                vres = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
+                if rec.get('cancelled'):
+                    rec['status'] = 'stopped'
+                    return
+                if not vres.get('ok'):
+                    set_step('verify', 'failed', f'SDK 验收未通过：{vres.get("load_errors") or vres.get("error")}')
+                    rec['status'] = 'failed'
+                    rec['error'] = str(vres.get('load_errors') or vres.get('error') or 'SDK verify failed')
+                    return
+                if self.on_model_ready:
+                    self.on_model_ready(m3)
+                rec['model3'] = str(m3)
+                set_step('verify', 'done', '✅ 已从断点完成 Cubism 绑定与 SDK 验收，模型已自动载入预览！')
+                log(f'[Resume] 断点续跑全部完成，已载入预览: {m3.name}')
+                rec['status'] = 'completed'
+                return
+
         api_base, api_key, model = _get_agent_credentials()
         if not api_key:
             rec['status'] = 'failed'
@@ -1669,11 +1959,16 @@ class JobRunner:
             log('[DeepSeek Agent] ' + rec['error'])
             return
 
-        st = get_project_status(project)
-        attempt = int(st.get('current_attempt', 1))
-        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
-        use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
-        log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={"HF-L40S" if use_hf else "local"})')
+        log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={"HF-L40S" if use_hf else "local"}, resume={resume_from_checkpoints})')
+
+        ckpt_hint = ''
+        if resume_from_checkpoints and ckpt.get('completed_stages'):
+            ckpt_hint = (
+                f"\n【断点续跑状态】磁盘已存在以下已完成产物，严禁重跑已完成步骤，请直接从「{ckpt.get('next_stage_label')}」继续："
+                f" has_split={ckpt.get('has_split')}, has_ultra4k={ckpt.get('has_ultra4k')},"
+                f" has_psd={ckpt.get('has_psd')} (materials={ckpt.get('materials_path')}),"
+                f" has_rig={ckpt.get('has_rig')} (model3={ckpt.get('model3_path')})。"
+            )
 
         messages: list[dict] = [
             {'role': 'system', 'content': AGENT_SYSTEM_PROMPT},
@@ -1681,8 +1976,9 @@ class JobRunner:
                 'role': 'user',
                 'content': (
                     f"项目名称：{project}，当前立绘版本：a{attempt:02d}，后端：{'HF 专享 L40S GPU（严禁 ZeroGPU）' if use_hf else '本机 GPU'}，"
-                    f"是否已拆层：{bool(st.get('split_completed'))}。\n"
-                    f"请自主调用工具完成拆层、质检与方案1 Ultra-4K (3840×3840) 升级、封装 PSD、Cubism 原生完整绑定（含 2-Bone IK 腿部与 3 节点头发阻尼物理）、官方 SDK 校验并载入预览。"
+                    f"是否已拆层：{bool(ckpt.get('has_split') or st.get('split_completed'))}，是否已 Ultra-4K 升清：{bool(ckpt.get('has_ultra4k'))}。"
+                    f"{ckpt_hint}\n"
+                    f"请自主调用工具完成剩余步骤（拆层、质检与方案1 Ultra-4K 3840×3840 升级、封装 PSD、Cubism 原生完整绑定、官方 SDK 校验并载入预览）。"
                 ),
             },
         ]
@@ -1725,44 +2021,51 @@ class JobRunner:
 
                     try:
                         if fn_name == 'run_seethrough_split':
-                            rec['phase'] = 'split'
-                            set_step('split', 'running', '正在启动 GPU 执行 SeeThrough 原生全身拆层…')
-                            plan_p = run / 'raw/config/plan.json'
-                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
-                            if not plan_d.get('require_user_approval', False):
-                                qjson = run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.json'
-                                if qjson.is_file():
-                                    qrec = json.loads(qjson.read_text(encoding='utf-8-sig'))
-                                    rev_p = run / 'processed/config/review.json'
-                                    rev_p.parent.mkdir(parents=True, exist_ok=True)
-                                    revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
-                                    cur_r = revs.get('base_open') or {}
-                                    if cur_r.get('status') != 'accept' or cur_r.get('sha256') != qrec.get('output_sha256'):
-                                        revs['base_open'] = {
-                                            'status': 'accept',
-                                            'attempt': attempt,
-                                            'image': str((run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.png').resolve()),
-                                            'sha256': qrec.get('output_sha256'),
-                                            'source': 'web_studio_default_mode',
-                                            'notes': '小白默认单图直通模式自动放行进入 SeeThrough 拆层',
-                                            'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                                        }
-                                        rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                            split_env = dict(env)
-                            if use_hf:
-                                # Keep L40S warm across split -> upgrade_split_to_ultra4k (/refine_head), then pause immediately!
-                                split_env['LIVE2D_HF_KEEP_WARM'] = '1'
-                            rc = self._run_subprocess_streaming(
-                                [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'split', '--run', str(run)],
-                                split_env,
-                                rec,
-                            )
-                            if rc == 0:
+                            split_check = detect_project_checkpoints(run)
+                            if resume_from_checkpoints and split_check.get('has_split'):
+                                log('[Resume] 检测到 SeeThrough 拆层产物已存在，直接跳过重跑并复用断点！')
                                 set_step('split', 'done')
-                                tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True}
+                                tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True, 'reused_checkpoint': True}
                             else:
-                                set_step('split', 'failed')
-                                tool_res = {'ok': False, 'error': rec['logs'][-1] if rec['logs'] else f'split exit {rc}'}
+                                rec['phase'] = 'split'
+                                set_step('split', 'running', '正在启动 GPU 执行 SeeThrough 原生全身拆层…')
+                                plan_p = run / 'raw/config/plan.json'
+                                plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                                if not plan_d.get('require_user_approval', False):
+                                    qjson = run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.json'
+                                    if qjson.is_file():
+                                        qrec = json.loads(qjson.read_text(encoding='utf-8-sig'))
+                                        rev_p = run / 'processed/config/review.json'
+                                        rev_p.parent.mkdir(parents=True, exist_ok=True)
+                                        revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
+                                        cur_r = revs.get('base_open') or {}
+                                        if cur_r.get('status') != 'accept' or cur_r.get('sha256') != qrec.get('output_sha256'):
+                                            revs['base_open'] = {
+                                                'status': 'accept',
+                                                'attempt': attempt,
+                                                'image': str((run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.png').resolve()),
+                                                'sha256': qrec.get('output_sha256'),
+                                                'source': 'web_studio_default_mode',
+                                                'notes': '小白默认单图直通模式自动放行进入 SeeThrough 拆层',
+                                                'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                                            }
+                                            rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                                split_env = dict(env)
+                                if use_hf:
+                                    # Keep L40S warm across split -> upgrade_split_to_ultra4k (/refine_head), then pause immediately!
+                                    split_env['LIVE2D_HF_KEEP_WARM'] = '1'
+                                with _LocalGpuGuard(not use_hf and not use_kaggle, rec, log):
+                                    rc = self._run_subprocess_streaming(
+                                        [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'split', '--run', str(run)],
+                                        split_env,
+                                        rec,
+                                    )
+                                if rc == 0:
+                                    set_step('split', 'done')
+                                    tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True}
+                                else:
+                                    set_step('split', 'failed')
+                                    tool_res = {'ok': False, 'error': rec['logs'][-1] if rec['logs'] else f'split exit {rc}'}
 
                         elif fn_name == 'inspect_split_layers':
                             rec['phase'] = 'qa'
@@ -1780,31 +2083,39 @@ class JobRunner:
                         elif fn_name == 'run_refine_head_hat':
                             rec['phase'] = 'qa'
                             set_step('qa', 'running')
-                            tool_res = arp.run_refine_head_hat(
-                                run,
-                                attempt,
-                                crop_xyxy=fn_args.get('crop_xyxy') or [0, 0, 1376, 960],
-                                headwear_prompt=fn_args.get('headwear_prompt', ''),
-                                split_lining=bool(fn_args.get('split_lining', False)),
-                                backend='hf' if use_hf else 'local',
-                                log_fn=log,
-                            )
+                            with _LocalGpuGuard(refine_backend == 'local', rec, log):
+                                tool_res = arp.run_refine_head_hat(
+                                    run,
+                                    attempt,
+                                    crop_xyxy=fn_args.get('crop_xyxy') or [0, 0, 1376, 960],
+                                    headwear_prompt=fn_args.get('headwear_prompt', ''),
+                                    split_lining=bool(fn_args.get('split_lining', False)),
+                                    backend=refine_backend,
+                                    log_fn=log,
+                                )
 
                         elif fn_name == 'upgrade_split_to_ultra4k':
-                            rec['phase'] = 'qa'
-                            set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停）…')
-                            tool_res = arp.upgrade_split_ultra4k(
-                                run,
-                                attempt,
-                                crop_xyxy=fn_args.get('crop_xyxy'),
-                                headwear_prompt=fn_args.get('headwear_prompt', ''),
-                                split_lining=bool(fn_args.get('split_lining', False)),
-                                canvas_size=3840,
-                                backend='hf' if use_hf else 'local',
-                                device=os.environ.get('LIVE2D_HIRES_DEVICE', 'cpu'),
-                                pause_hf_after_refine=(hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g')),
-                                log_fn=log,
-                            )
+                            u4k_check = detect_project_checkpoints(run)
+                            if resume_from_checkpoints and u4k_check.get('has_ultra4k') and not (fn_args.get('headwear_prompt') or '').strip():
+                                log('[Resume] 检测到 3840×3840 Ultra-4K 升清产物已存在，直接复用断点！')
+                                set_step('qa', 'done')
+                                tool_res = {'ok': True, 'out_dir': u4k_check.get('hires_dir'), 'reused_checkpoint': True}
+                            else:
+                                rec['phase'] = 'qa'
+                                set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停）…')
+                                with _LocalGpuGuard(refine_backend == 'local', rec, log):
+                                    tool_res = arp.upgrade_split_ultra4k(
+                                        run,
+                                        attempt,
+                                        crop_xyxy=fn_args.get('crop_xyxy'),
+                                        headwear_prompt=fn_args.get('headwear_prompt', ''),
+                                        split_lining=bool(fn_args.get('split_lining', False)),
+                                        canvas_size=3840,
+                                        backend=refine_backend,
+                                        device=os.environ.get('LIVE2D_HIRES_DEVICE', 'cpu'),
+                                        pause_hf_after_refine=(use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g')),
+                                        log_fn=log,
+                                    )
 
                         elif fn_name == 'build_psd_and_materials':
                             rec['phase'] = 'psd'
@@ -1938,23 +2249,38 @@ class JobRunner:
         except Exception:
             pass
 
-    def start_autonomous_pipeline(self, project: str, extra_env: dict | None = None) -> dict:
-        """Triggered automatically right after user approves the generated image (or manually from Studio)."""
+    def start_autonomous_pipeline(
+        self,
+        project: str,
+        extra_env: dict | None = None,
+        resume_from_checkpoints: bool = False,
+    ) -> dict:
+        """Triggered automatically right after user approves the generated image (or resumed from checkpoints)."""
+        existing = self.get_active_job_for_project(project)
+        if existing:
+            return existing
         job_id = f'autopipe_{int(time.time())}_{len(self.jobs) + 1}'
+        ckpt = detect_project_checkpoints(project) if resume_from_checkpoints else {}
+        init_steps = [
+            {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'done' if ckpt.get('has_split') else 'pending'},
+            {'id': 'qa', 'label': 'Ultra-4K 升清与质检修补', 'status': 'done' if ckpt.get('has_ultra4k') else 'pending'},
+            {'id': 'psd', 'label': '封装 4K PSD 与材料表', 'status': 'done' if ckpt.get('has_psd') else 'pending'},
+            {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'done' if ckpt.get('has_rig') else 'pending'},
+            {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'done' if ckpt.get('has_verify') else 'pending'},
+        ]
+        detail_msg = (
+            f'正在从断点「{ckpt.get("next_stage_label")}」继续执行（已自动跳过已完成步骤）…'
+            if resume_from_checkpoints and ckpt.get('next_stage_label')
+            else '正在启动后台自动拆层、Ultra-4K 升清与 Cubism 绑定闭环…'
+        )
         rec = {
             'job_id': job_id,
             'kind': 'autopipe',
             'project': project,
             'status': 'running',
-            'phase': 'split',
-            'step_detail': '正在启动后台自动拆层、Ultra-4K 升清与 Cubism 绑定闭环…',
-            'steps': [
-                {'id': 'split', 'label': 'SeeThrough 原生拆层', 'status': 'pending'},
-                {'id': 'qa', 'label': 'Ultra-4K 升清与质检修补', 'status': 'pending'},
-                {'id': 'psd', 'label': '封装 4K PSD 与材料表', 'status': 'pending'},
-                {'id': 'rig', 'label': 'Cubism 原生全流程绑定', 'status': 'pending'},
-                {'id': 'verify', 'label': '官方 SDK 验收与载入预览', 'status': 'pending'},
-            ],
+            'phase': ckpt.get('next_stage') if resume_from_checkpoints else 'split',
+            'step_detail': detail_msg,
+            'steps': init_steps,
             'logs': [],
             'started_ts': time.time(),
             'started_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
@@ -1970,7 +2296,7 @@ class JobRunner:
             if extra_env:
                 env.update({k: str(v) for k, v in extra_env.items() if v is not None})
             try:
-                self._run_deepseek_autonomous_pipeline(project, rec, env)
+                self._run_deepseek_autonomous_pipeline(project, rec, env, resume_from_checkpoints=resume_from_checkpoints)
             except Exception as exc:
                 rec['status'] = 'failed'
                 rec['error'] = str(exc)
@@ -1981,6 +2307,96 @@ class JobRunner:
 
         threading.Thread(target=worker, daemon=True).start()
         return rec
+
+    def get_active_job_for_project(self, project: str) -> dict | None:
+        with self._lock:
+            for j in reversed(list(self.jobs.values())):
+                if j.get('project') == project and j.get('status') == 'running':
+                    out = dict(j)
+                    out['logs'] = list(j['logs'][-200:])
+                    return out
+        return None
+
+    def list_jobs(self, project: str | None = None, active_only: bool = False) -> list[dict]:
+        with self._lock:
+            items = []
+            for j in reversed(list(self.jobs.values())):
+                if project and j.get('project') != project:
+                    continue
+                if active_only and j.get('status') != 'running':
+                    continue
+                items.append({
+                    'job_id': j.get('job_id'),
+                    'project': j.get('project'),
+                    'kind': j.get('kind'),
+                    'status': j.get('status'),
+                    'phase': j.get('phase'),
+                    'step_detail': j.get('step_detail'),
+                    'steps': j.get('steps') or [],
+                    'started_ts': j.get('started_ts'),
+                    'finished_utc': j.get('finished_utc'),
+                    'error': j.get('error'),
+                })
+        return items[:30]
+
+    def start_resume_pipeline(
+        self,
+        project: str,
+        extra_env: dict | None = None,
+        attempt: int | None = None,
+    ) -> dict:
+        """Resume a project seamlessly: re-attach if still running, or continue from exact disk checkpoint."""
+        existing = self.get_active_job_for_project(project)
+        if existing:
+            return {'ok': True, 'reattached': True, 'project': project, 'job_id': existing['job_id'], 'job': existing}
+
+        run = _safe_project_dir(project)
+        ckpt = detect_project_checkpoints(run)
+        if not ckpt.get('exists'):
+            return {'ok': False, 'error': f'项目不存在或缺少 plan.json: {project}'}
+
+        nxt = ckpt.get('next_stage')
+        if nxt == 'completed':
+            m3 = ckpt.get('model3_path')
+            if m3 and Path(m3).is_file() and self.on_model_ready:
+                self.on_model_ready(Path(m3))
+            return {
+                'ok': True,
+                'already_completed': True,
+                'project': project,
+                'model3': m3,
+                'checkpoints': ckpt,
+            }
+
+        if nxt == 'generate':
+            plan_d = json.loads((run / 'raw/config/plan.json').read_text(encoding='utf-8-sig'))
+            gen_mode = plan_d.get('gen_mode') or 'default'
+            cur_prompt = ((plan_d.get('jobs') or [{}])[0].get('prompt') or '')
+            compose_opts = None
+            if gen_mode != 'direct' and not plan_d.get('prompt_source') and '角色自定义设计要求：' not in cur_prompt:
+                ref_img = run / 'raw/config/qwen_reference.png'
+                compose_opts = {'input_path': str(ref_img) if ref_img.is_file() else '', 'user_notes': ''}
+            job = self.start_async(
+                'generate',
+                project,
+                [['generate', '--run', str(run), '--stage', 'base']],
+                extra_env=extra_env,
+                auto_chain_pipeline=False,
+                compose_prompt_opts=compose_opts,
+            )
+            return {'ok': True, 'project': project, 'job_id': job['job_id'], 'resumed_from': nxt, 'checkpoints': ckpt}
+
+        if nxt == 'user_review':
+            app_args = ['approve-image', '--run', str(run), '--notes', '用户从断点继续，确认放行进入拆层']
+            use_att = attempt or ckpt.get('attempt')
+            if use_att:
+                app_args += ['--attempt', str(int(use_att))]
+            r = self.run_sync(app_args)
+            if not r['ok']:
+                return {'ok': False, 'error': r['stderr'] or r['stdout']}
+
+        job = self.start_autonomous_pipeline(project, extra_env=extra_env, resume_from_checkpoints=True)
+        return {'ok': True, 'project': project, 'job_id': job['job_id'], 'resumed_from': nxt, 'checkpoints': ckpt}
 
     def get(self, job_id: str) -> dict | None:
         with self._lock:

@@ -652,10 +652,14 @@ def revise_image(
         'next': f'psd_workflow.py generate --run "{run}" --stage {stage}',
     }, ensure_ascii=False))
     return draft
+def _use_kaggle():
+    return os.getenv('LIVE2D_HF_BACKEND', '').strip().lower() in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2')
+
+
 def _use_hf_zerogpu(stage):
     """Default to local GPU (free) unless LIVE2D_HF_BACKEND explicitly selects an HF GPU backend."""
     backend = os.getenv('LIVE2D_HF_BACKEND', '').strip().lower()
-    if backend in ('', 'local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
+    if backend in ('', 'local', 'comfy', 'comfyui', 'off', 'none', '0', 'false', 'kaggle', 'kaggle_t4x2', 'kaggle-t4x2'):
         return False
     if backend in ('hf_l40s', 'l40s', 'l40sx1', 'hf_a10g', 'a10g', 'a10g-large', 'hf_a100', 'a100', 'a100-large', 'hf_zerogpu', 'zerogpu', 'zero-a10g', 'hf', 'gradio', 'hf-space'):
         return True
@@ -769,6 +773,10 @@ def qwen_batch(runpath,stage,only=None):
                 )
         return len(selected)
 
+    if stage == 'base' and _use_kaggle():
+        import kaggle_gpu_backend
+        kaggle_gpu_backend.run_project_base(run)
+        return 1
     if stage == 'base' and _use_hf_zerogpu('qwen'):
         import hf_gradio_stage
         hf_gradio_stage.base(run)
@@ -851,6 +859,10 @@ def qwen_batch(runpath,stage,only=None):
 def split_batch(runpath):
     from PIL import Image
     run,plan=load_run(runpath)
+    if _use_kaggle():
+        import kaggle_gpu_backend
+        kaggle_gpu_backend.run_project_split(run)
+        return
     if _use_hf_zerogpu('seethrough'):
         import hf_gradio_stage
         hf_gradio_stage.split(run)

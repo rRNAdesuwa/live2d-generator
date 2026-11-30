@@ -305,10 +305,32 @@ def extract_character_skinned_lips(
     cy = float(0.5 * (my0 + my1))
     raw_w = float(max(6, mx1 - mx0 + 1))
 
+    # SeeThrough V3 raw_head/mouth.png often outputs a wide skin-patch pillow around the closed mouth
+    # with a faint dark anti-aliased outer border. Erode the opaque mask to locate the true interior
+    # dark lip stroke so we measure the real lip width & vertical center rather than the skin halo.
+    lip_w = raw_w
+    opaque = (ma > 200).astype(np.uint8)
+    erode_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    interior = cv2.erode(opaque, erode_k) > 0
+    if int(interior.sum()) >= 30:
+        iys, ixs = np.where(interior)
+        irgb = mouth[iys, ixs, :3].astype(np.float32)
+        iluma = 0.2126 * irgb[:, 0] + 0.7152 * irgb[:, 1] + 0.0722 * irgb[:, 2]
+        skin_luma = float(np.percentile(iluma, 80))
+        lip_mask = iluma < (skin_luma - 18.0)
+        if int(lip_mask.sum()) >= 6:
+            lxs, lys = ixs[lip_mask], iys[lip_mask]
+            lip_w = float(max(6, lxs.max() - lxs.min() + 1))
+            cx = float(0.5 * (lxs.min() + lxs.max()))
+            cy = float(0.5 * (lys.min() + lys.max()))
+        else:
+            lip_w = raw_w * 0.65
+
     fa = face[:, :, 3]
     face_row = np.where(fa[int(round(cy)), :] > 128)[0]
-    face_w_at_mouth = float(face_row[-1] - face_row[0]) if len(face_row) > 4 else raw_w * 5.0
-    mouth_hw = float(np.clip(raw_w * 0.52, face_w_at_mouth * 0.065, face_w_at_mouth * 0.16))
+    face_w_at_mouth = float(face_row[-1] - face_row[0]) if len(face_row) > 4 else lip_w * 5.0
+    # Keep closed mouth dainty and true to anime facial proportions (~12.4% to 18.4% of lower-face width)
+    mouth_hw = float(np.clip(lip_w * 0.42, face_w_at_mouth * 0.062, face_w_at_mouth * 0.092))
 
     # Sample character's lip line color and harmonize with warm anime cocoa-crimson ink (#5A2422)
     m_rgb = mouth[ys, xs, :3].astype(np.float32)

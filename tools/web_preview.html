@@ -119,9 +119,10 @@ input[type="range"] { flex: 1; accent-color: var(--ok); height: 4px; }
 .token-sub { font: 10.5px/1.3 ui-monospace, Consolas, monospace; color: #8c8c8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctx-track { height: 4px; border-radius: 2px; background: #343434; overflow: hidden; margin-top: 2px; }
 .ctx-fill { height: 100%; width: 0%; background: var(--accent); transition: width .25s ease, background .25s ease; }
-.dino-wrap { margin-top: 8px; border-radius: 3px; border: 1px solid var(--border); background: #222222; overflow: hidden; }
-.dino-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #2a2a2a; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.dino-wrap { margin-top: 8px; border-radius: 3px; border: 1px solid var(--border); background: #1c1e22; overflow: hidden; }
+.dino-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #26292e; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); flex-wrap: wrap; }
 .dino-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; animation: dinoPulse 1.2s infinite; }
+.btn.wheelchair-on { background: #1d4739; border-color: #10a37f; color: #8ef5d4; box-shadow: inset 0 1px 0 rgba(86,227,184,.25); }
 @keyframes dinoPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.78); } }
 #dinoCanvas { display: block; width: 100%; height: 126px; cursor: pointer; image-rendering: pixelated; }
 
@@ -194,7 +195,13 @@ canvas#view:active { cursor: grabbing; }
               <div class="row"><label>Agent 模型</label><input id="envApiModel" type="text" placeholder="deepseek-flash"></div>
               <div class="row"><label>API Key</label><input id="envApiKey" type="password" placeholder="留空保持当前已保存 Key"></div>
               <div class="row"><label>HF Token</label><input id="envHfToken" type="password" placeholder="可选：私有 HF Space / Inference"></div>
-              <button id="btnSaveEnv" class="btn primary" style="width:100%;">保存至本地 .env</button>
+              <div class="row"><label>Kaggle URL</label><input id="envKaggleUrl" type="text" placeholder="可选：https://xxx.trycloudflare.com（免费 T4×2）"></div>
+              <div class="row"><label>Kaggle Token</label><input id="envKaggleToken" type="password" placeholder="可选：Notebook Cell 4 打印的 Token"></div>
+              <div style="display:flex;gap:6px;">
+                <button id="btnSaveEnv" class="btn primary" style="flex:1;">保存至本地 .env</button>
+                <button id="btnCheckKaggle" class="btn" title="检测免费 Kaggle Dual-T4 Worker 连通性">🔍 测 Kaggle</button>
+              </div>
+              <div id="kaggleStatusHint" style="font-size:10.5px;color:var(--muted);margin-top:5px;"></div>
             </div>
           </details>
         </div>
@@ -242,6 +249,7 @@ canvas#view:active { cursor: grabbing; }
               <label>推理用卡</label>
               <select id="selComputeBackend">
                 <option value="local" selected>本机显卡（Local GPU · 默认免费）</option>
+                <option value="kaggle">免费云端 Kaggle GPU（T4×2 32GB · 每周30h免费）</option>
                 <option value="hf_zerogpu">HF ZeroGPU（使用每日免费额度）</option>
                 <option value="hf_a10g">HF 专享 A10G Large（24GB · 付费按分钟，推完暂停）</option>
                 <option value="hf_l40s">HF 专享 L40S（48GB · 付费按分钟，推完暂停）</option>
@@ -371,7 +379,8 @@ canvas#view:active { cursor: grabbing; }
             <span style="display:flex;gap:6px;align-items:center;">
               <span id="pipeElapsedBadge" class="badge">00:00</span>
               <span id="pipePhaseBadge" class="badge accent">就绪</span>
-              <button id="btnToggleDino" class="btn" style="padding:2px 7px;font-size:11px;" title="显示或隐藏等待小恐龙游戏">🦖 小恐龙</button>
+              <button id="btnToggleDino" class="btn" style="padding:2px 7px;font-size:11px;" title="显示或隐藏等待小游戏">🐉 龙娘小游戏</button>
+              <button id="btnResumeJob" class="btn ok" style="padding:2px 8px;font-size:11px;display:none;" title="自动检测磁盘断点产物，跳过已完成步骤并从断点继续执行">▶ 从断点继续</button>
               <button id="btnStopJob" class="btn warn" style="padding:2px 8px;font-size:11px;display:none;" title="安全中止当前步骤并自动暂停云端 GPU 停止计费">⏹ 暂停/停止当前步骤</button>
             </span>
           </div>
@@ -379,14 +388,17 @@ canvas#view:active { cursor: grabbing; }
             准备就绪…
           </div>
           <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;"></div>
-          <!-- Chrome-style T-Rex Dino Runner while task is running -->
+          <!-- Pixel JRPG GPT Dragon Girl vs Stretched ERROR Runner (with Wheelchair Mode) -->
           <div id="dinoWidget" class="dino-wrap" style="display:none;">
             <div class="dino-head">
               <span style="display:inline-flex;align-items:center;gap:6px;">
                 <span id="dinoLiveDot" class="dino-pulse"></span>
-                <span id="dinoStatusText">后台进程运行中 · 按空格 / ↑ / 点击跳跃，↓ 下蹲</span>
+                <span id="dinoStatusText">后台进程运行中 · 空格 / ↑ / 点击跳跃，↓ 下蹲，W 轮椅模式</span>
               </span>
-              <span id="dinoScoreText" style="font-family:ui-monospace,Consolas,monospace;color:#dcdcdc;">HI 00000 · 00000</span>
+              <span style="display:inline-flex;align-items:center;gap:8px;">
+                <button id="btnWheelchairMode" class="btn" style="padding:1px 7px;font-size:10.5px;" title="开启轮椅模式：GPT 龙娘直接把所有 ERROR 全部创飞！(快捷键 W)">♿ 轮椅模式: 关</button>
+                <span id="dinoScoreText" style="font-family:ui-monospace,Consolas,monospace;color:#dcdcdc;">HI 00000 · 00000</span>
+              </span>
             </div>
             <canvas id="dinoCanvas" width="720" height="126"></canvas>
           </div>
@@ -729,7 +741,8 @@ async function refreshProjects(selectName = null) {
     opt.textContent = `${p.project} [${p.gen_mode} · ${p.provider} · ${tag}${tokTag}]`;
     sel.append(opt);
   }
-  if (selectName) {
+  const hasTarget = Boolean(selectName && (res.projects || []).some(p => p.project === selectName));
+  if (hasTarget) {
     sel.value = selectName;
     await loadProjectStatus(selectName);
   } else if (!studioState.activeProject && res.projects?.length) {
@@ -875,6 +888,8 @@ async function loadProjectStatus(project) {
     genPanZoom.reset();
   }
   studioState.activeProject = project;
+  studioState.lastProjectStatus = st;
+  try { localStorage.setItem('live2d_active_project', project); } catch (e) {}
   $('#curProjTitle').textContent = project;
   const badges = [
     `<span class="badge accent">${st.gen_mode}</span>`,
@@ -944,10 +959,38 @@ async function loadProjectStatus(project) {
 
   setCompareStageHidden(Boolean(st.split_completed));
 
+  // If the server currently has an active running job for this project, automatically re-attach live polling!
+  if (st.active_job && st.active_job.status === 'running') {
+    updateResumeButton(st, true);
+    if (studioState.activeJobId !== st.active_job.job_id) {
+      pollJob(st.active_job.job_id, project);
+    }
+    return;
+  }
+
+  // If user switched away from another running project, detach UI polling without interrupting the other project on server
+  if (studioState.activeJobId && studioState.activeJobProject && studioState.activeJobProject !== project) {
+    studioState.activeJobId = null;
+    studioState.activeJobProject = null;
+  }
+
   // Sync 8-step progress bar from persisted job_state.json or actual project files when no active in-tab pollJob owns it
   if (!studioState.activeJobId) {
     await syncProjectPipeState(project, st);
   }
+}
+
+function updateResumeButton(st, isRunning) {
+  const btn = $('#btnResumeJob');
+  if (!btn) return;
+  const ckpt = st?.checkpoints || null;
+  if (isRunning || !ckpt || !ckpt.exists || !ckpt.can_resume) {
+    btn.style.display = 'none';
+    return;
+  }
+  btn.style.display = 'inline-flex';
+  btn.textContent = `▶ 从断点继续 (${ckpt.next_stage_label || '下一步'})`;
+  btn.title = `自动跳过已完成步骤，直接从「${ckpt.next_stage_label}」继续执行`;
 }
 
 function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
@@ -967,6 +1010,7 @@ function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
     ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${steps.length})`
     : (status === 'completed' ? `全部完成 (${steps.length}/${steps.length})` : (status === 'stopped' ? '已暂停' : (status === 'failed' ? '执行失败' : `进度 (${doneCnt}/${steps.length})`)));
   $('#btnStopJob').style.display = status === 'running' ? 'inline-flex' : 'none';
+  updateResumeButton(studioState.lastProjectStatus, status === 'running');
   if (window.DinoRunner) window.DinoRunner.setJobRunning(status === 'running', status);
   $('#pipeStepsRow').innerHTML = steps.map(s => {
     const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'accent' : (s.status === 'failed' ? 'warn' : ''));
@@ -980,104 +1024,78 @@ async function syncProjectPipeState(project, st) {
     clearTimeout(studioState._diskSyncTimer);
     studioState._diskSyncTimer = null;
   }
+  const ckpt = st?.checkpoints || {};
   try {
     const r = await fetch(`/ws/${encodeURIComponent(project)}/processed/config/job_state.json?t=${Date.now()}`);
     if (r.ok) {
       const js = await r.json();
       if (js && Array.isArray(js.steps) && js.steps.length) {
+        // If job_state.json says 'running' on disk, but server reported no active_job (e.g. after server restart), mark as paused/resumable!
+        const effectiveStatus = (js.status === 'running' && !st?.active_job) ? 'stopped' : (js.status || 'idle');
+        const effectiveDetail = (js.status === 'running' && !st?.active_job && ckpt.can_resume)
+          ? `⏸ 检测到中断断点（下一步：${ckpt.next_stage_label}），点击右上角「▶ 从断点继续」将自动跳过已完成步骤并继续执行。`
+          : (js.step_detail || '');
+        const stepsFixed = js.steps.map(s => (effectiveStatus !== 'running' && s.status === 'running') ? { ...s, status: 'pending' } : s);
         const elapsed = js.started_ts ? ((js.updated_ts || Date.now() / 1000) - js.started_ts) : null;
-        renderPipeSteps(js.steps, js.status || 'running', js.step_detail || '', elapsed);
+        renderPipeSteps(stepsFixed, effectiveStatus, effectiveDetail, elapsed);
         if (js.logs && js.logs.length) {
           $('#studioLog').textContent = js.logs.join('\n');
           $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
         }
-        $('#jobStatusBadge').className = 'badge ' + (js.status === 'completed' ? 'ok' : (js.status === 'failed' ? 'warn' : 'accent'));
-        $('#jobStatusBadge').textContent = js.status === 'completed' ? '已完成' : (js.status === 'failed' ? '失败' : '运行中');
+        $('#jobStatusBadge').className = 'badge ' + (effectiveStatus === 'completed' ? 'ok' : (effectiveStatus === 'failed' || effectiveStatus === 'stopped' ? 'warn' : 'accent'));
+        $('#jobStatusBadge').textContent = effectiveStatus === 'completed' ? '已完成' : (effectiveStatus === 'stopped' ? '已暂停 · 可续跑' : (effectiveStatus === 'failed' ? '失败 · 可续跑' : '运行中'));
         const jsInSplit = ['split', 'qa', 'psd', 'rig', 'verify'].includes(js.phase || '') || js.kind === 'autopipe';
-        if (jsInSplit && js.status !== 'stopped') setCompareStageHidden(true);
-        const ageSec = js.updated_ts ? (Date.now() / 1000 - js.updated_ts) : 9999;
-        if (js.status === 'running' && ageSec < 180 && studioState.activeProject === project && !studioState.activeJobId) {
-          studioState._diskSyncTimer = setTimeout(() => loadProjectStatus(project).catch(() => {}), 4000);
-        }
+        if (jsInSplit && effectiveStatus !== 'stopped') setCompareStageHidden(true);
         return;
       }
     }
   } catch (e) {}
 
-  // Fallback: infer real 8-step status directly from project artifacts on disk (works even for CLI / resumed jobs!)
-  const hasGen = Boolean(st.attempts && st.attempts.length);
-  const hasSplit = Boolean(st.split_completed);
-  const attDir = `a${String(st.current_attempt || 1).padStart(2, '0')}`;
-  const probe = async rel => {
-    try {
-      const r = await fetch(`/ws/${encodeURIComponent(project)}/${rel}?t=${Date.now()}`);
-      return r.ok ? r : null;
-    } catch (e) { return null; }
-  };
-  const [reqR, revR, manR] = await Promise.all([
-    !hasGen ? probe(`raw/generated/base_open/${attDir}/qwen.png.request.json`) : Promise.resolve(null),
-    hasGen ? probe('processed/config/review.json') : Promise.resolve(null),
-    hasSplit ? probe('processed/export_manifest.json') : Promise.resolve(null),
-  ]);
-  const isGenRunning = !hasGen && Boolean(reqR);
-  let hasQa = false;
-  let qaRejected = false;
-  let qaRejectNote = '';
-  if (revR) {
-    try {
-      const rv = await revR.json();
-      const bo = rv?.base_open || {};
-      if (bo.status === 'accept') hasQa = true;
-      else if (bo.status === 'reject') {
-        qaRejected = true;
-        qaRejectNote = bo.notes || '视觉质检未通过';
-      }
-    } catch (e) {}
-  }
-  const hasPsd = Boolean(manR);
-  let hasModel = false;
-  try {
-    const ml = await fetch('/api/studio/models').then(r => r.json());
-    hasModel = (ml.models || []).some(m => (m.path || '').includes(`\\${project}\\`) || (m.path || '').includes(`/${project}/`));
-  } catch (e) {}
+  // Fallback: build accurate 8-step status directly from server-verified disk checkpoints
+  const hasGen = Boolean(ckpt.has_gen || (st.attempts && st.attempts.length));
+  const hasSplit = Boolean(ckpt.has_split || st.split_completed);
+  const hasQa = Boolean(ckpt.has_ultra4k);
+  const hasPsd = Boolean(ckpt.has_psd);
+  const hasRig = Boolean(ckpt.has_rig);
+  const hasVerify = Boolean(ckpt.has_verify);
+  const hasApproved = Boolean(ckpt.user_approved || hasSplit);
 
-  if (!hasGen && !isGenRunning && !hasSplit) return;
   const steps = [
     { key: 'prompt', label: '1. 准备生图提示词', status: 'done' },
-    { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : (isGenRunning ? 'running' : 'pending') },
-    { key: 'user_review', label: '3. 用户确认立绘', status: (hasQa || hasSplit) ? 'done' : 'pending' },
+    { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : 'pending' },
+    { key: 'user_review', label: '3. 用户确认立绘', status: hasApproved ? 'done' : 'pending' },
     { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : 'pending' },
-    { key: 'qa', label: '5. 拆层质检修复', status: hasPsd ? 'done' : 'pending' },
+    { key: 'qa', label: '5. Ultra-4K 升清修补', status: hasQa ? 'done' : 'pending' },
     { key: 'psd', label: '6. Ultra-4K PSD', status: hasPsd ? 'done' : 'pending' },
-    { key: 'rig', label: '7. Cubism自动绑定', status: hasModel ? 'done' : 'pending' },
-    { key: 'verify', label: '8. SDK实拍验收', status: hasModel ? 'done' : 'pending' },
+    { key: 'rig', label: '7. Cubism自动绑定', status: hasRig ? 'done' : 'pending' },
+    { key: 'verify', label: '8. SDK实拍验收', status: hasVerify ? 'done' : 'pending' },
   ];
-  const anyRunning = steps.some(s => s.status === 'running');
   const allDone = steps.every(s => s.status === 'done');
-  const status = allDone ? 'completed' : (anyRunning ? 'running' : 'idle');
+  const status = allDone ? 'completed' : 'idle';
   let detail = '';
   if (allDone) detail = '✅ 全流程已完成！模型已导出，可点击「前往 Live2D 预览」查看。';
-  else if (isGenRunning) detail = '正在 GPU 执行第 2 步 Qwen 2.1 正面立绘推理中，出图后将自动刷新等待你确认…';
-  else if (hasPsd) detail = '✅ 第 6 步 Ultra-4K PSD 已就绪，可继续 Cubism 绑定。';
-  else if (hasSplit) detail = '✅ 第 4 步 SeeThrough 拆层已完成，可点击上方按钮继续 Ultra-4K 升清与绑定。';
-  else if (hasQa) detail = '✅ 立绘已确认放行！可点击上方按钮启动后台自动拆层与绑定。';
-  else if (hasGen) detail = '✅ 正面立绘已生成（等待人工确认）：满意请点上方「✅ 满意，放行并自动完成拆层与绑定」，不满意请直接填写你的修改意见后点击「继续修图」。';
+  else if (hasRig) detail = '⏸ 检测到断点：已完成 Cubism 绑定与导出，点击「▶ 从断点继续」即可直接完成 SDK 验收并载入预览。';
+  else if (hasPsd) detail = '⏸ 检测到断点：已完成 Ultra-4K PSD 封装，点击「▶ 从断点继续」即可直接跳过前面步骤进入 Cubism 自动绑定。';
+  else if (hasQa) detail = '⏸ 检测到断点：已完成 Ultra-4K 3840 升清，点击「▶ 从断点继续」将继续封装 PSD 与绑定。';
+  else if (hasSplit) detail = '⏸ 检测到断点：已完成 SeeThrough 拆层，点击「▶ 从断点继续」将跳过拆层直接进入质检与 Ultra-4K 升清。';
+  else if (hasApproved) detail = '✅ 立绘已确认放行！点击「▶ 从断点继续」即可启动后台自动拆层与绑定。';
+  else if (hasGen) detail = '✅ 正面立绘已生成（等待人工确认）：满意请点上方「✅ 满意，放行并自动完成拆层与绑定」或「▶ 从断点继续」。';
+  else detail = '📁 项目已创建，点击「▶ 从断点继续」或左侧「🚀 开始生图」即可开始。';
 
   renderPipeSteps(steps, status, detail, null);
-  $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : (anyRunning ? '后台同步中' : '已同步磁盘状态');
-  $('#jobStatusBadge').className = 'badge ' + (allDone ? 'ok' : (anyRunning ? 'accent' : 'ok'));
-  $('#jobStatusBadge').textContent = allDone ? '已完成' : (anyRunning ? '后台运行中' : '就绪');
-  if (anyRunning && studioState.activeProject === project && !studioState.activeJobId) {
-    studioState._diskSyncTimer = setTimeout(() => loadProjectStatus(project).catch(() => {}), 4000);
-  }
+  $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : '已同步磁盘断点';
+  $('#jobStatusBadge').className = 'badge ' + (allDone ? 'ok' : 'accent');
+  $('#jobStatusBadge').textContent = allDone ? '已完成' : '可从断点继续';
 }
 
 async function pollJob(jobId, project) {
   studioState.activeJobId = jobId;
+  studioState.activeJobProject = project;
   $('#jobStatusBadge').className = 'badge warn';
   $('#jobStatusBadge').textContent = '运行中';
   $('#autoPipeBar').style.display = 'block';
   $('#btnStopJob').style.display = 'inline-flex';
+  updateResumeButton(studioState.lastProjectStatus, true);
   if (window.DinoRunner) window.DinoRunner.setJobRunning(true, 'running');
   let lastPhase = '';
   const startLocal = Date.now();
@@ -1087,7 +1105,23 @@ async function pollJob(jobId, project) {
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   };
   while (studioState.activeJobId === jobId) {
-    const j = await fetch('/api/studio/job?id=' + encodeURIComponent(jobId)).then(r => r.json());
+    let j = null;
+    try {
+      const resp = await fetch('/api/studio/job?id=' + encodeURIComponent(jobId));
+      if (!resp.ok) {
+        studioState.activeJobId = null;
+        studioState.activeJobProject = null;
+        $('#btnStopJob').style.display = 'none';
+        if (window.DinoRunner) window.DinoRunner.setJobRunning(false, 'stopped');
+        await loadProjectStatus(project).catch(() => {});
+        break;
+      }
+      j = await resp.json();
+    } catch (err) {
+      await new Promise(r => setTimeout(r, 2000));
+      continue;
+    }
+    if (studioState.activeJobId !== jobId) break;
     const elapsedSec = j.started_ts ? (Date.now() / 1000 - j.started_ts) : ((Date.now() - startLocal) / 1000);
     $('#pipeElapsedBadge').textContent = '已耗时 ' + fmtTime(elapsedSec);
     if (j.token_usage) {
@@ -1125,6 +1159,7 @@ async function pollJob(jobId, project) {
     }
     if (j.status !== 'running') {
       studioState.activeJobId = null;
+      studioState.activeJobProject = null;
       $('#btnStopJob').style.display = 'none';
       if (window.DinoRunner) window.DinoRunner.setJobRunning(false, j.status);
       $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : 'warn');
@@ -1136,6 +1171,53 @@ async function pollJob(jobId, project) {
     await new Promise(r => setTimeout(r, 1200));
   }
 }
+
+$('#btnResumeJob').onclick = async () => {
+  const project = studioState.activeProject;
+  if (!project) return;
+  const btn = $('#btnResumeJob');
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ 正在检测断点…';
+  if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
+  try {
+    const res = await fetch('/api/studio/resume', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project,
+        attempt: studioState.selectedAttempt,
+        compute_backend: $('#selComputeBackend').value,
+      }),
+    }).then(r => r.json());
+    if (!res.ok) {
+      $('#pipeDetailBanner').textContent = '❌ 断点继续失败：' + (res.error || '未知错误');
+      appendStudioLog('断点继续失败: ' + res.error);
+      return;
+    }
+    if (res.already_completed) {
+      $('#pipeDetailBanner').textContent = '✅ 该项目全部步骤已完成，最终模型已载入预览页！';
+      appendStudioLog('✅ 项目已完成，已自动载入最终模型预览。');
+      await loadModelList();
+      await loadProjectStatus(project);
+      return;
+    }
+    if (res.reattached) {
+      appendStudioLog(`🔗 已重新连接正在运行的后台任务: ${res.job_id}`);
+    } else {
+      appendStudioLog(`▶ 已从断点 (${res.resumed_from || 'auto'}) 继续执行任务: ${res.job_id}`);
+    }
+    if (['split', 'qa', 'psd', 'rig', 'verify', 'user_review'].includes(res.resumed_from || '')) {
+      setCompareStageHidden(true);
+    }
+    pollJob(res.job_id, res.project || project);
+  } catch (err) {
+    $('#pipeDetailBanner').textContent = '❌ 断点继续请求异常：' + err.message;
+    appendStudioLog('断点继续请求异常: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
+  }
+};
 
 $('#btnStopJob').onclick = async () => {
   const btn = $('#btnStopJob');
@@ -1167,7 +1249,7 @@ $('#btnStopJob').onclick = async () => {
   }
 };
 
-/* ==================== CHROME DINO RUNNER (ALIVE INDICATOR) ==================== */
+/* ==================== PIXEL JRPG GPT DRAGON GIRL vs ERROR RUNNER ==================== */
 (function initDinoRunner() {
   const wrap = $('#dinoWidget');
   const canvas = $('#dinoCanvas');
@@ -1175,96 +1257,352 @@ $('#btnStopJob').onclick = async () => {
   const statusEl = $('#dinoStatusText');
   const dotEl = $('#dinoLiveDot');
   const toggleBtn = $('#btnToggleDino');
+  const wheelBtn = $('#btnWheelchairMode');
   if (!wrap || !canvas) return;
   const ctx = canvas.getContext('2d');
-  const W = 720, H = 126, GROUND = 104;
+  const W = 720, H = 126, GROUND = 106, PX = 3;
+
+  // Minimalist JRPG chibi GPT Dragon Girl palette (silver-white hair/horns/tail + OpenAI emerald eyes/accents)
+  const PAL = {
+    H: '#f1f5f9', // silver-white hair, horns, cropped jacket
+    S: '#b4c3d4', // silver-gray hair shade & dragon tail
+    G: '#10a37f', // OpenAI emerald green eyes, hairclip, bow, tail tip & wheelchair hub
+    L: '#56e3b8', // bright emerald highlight / aura
+    F: '#fde0cc', // warm JRPG pixel skin
+    D: '#353c48', // dark charcoal skirt & shoes
+    W: '#ced9e8', // tiny dragon wing
+    M: '#96a5b8', // wheelchair metal frame & wheel rim
+    K: '#5a6678', // wheelchair dark frame / shadow
+    O: '#ff8a3d', // turbo flame outer
+    Y: '#ffe066', // turbo flame core
+    R: '#ff4d4f', // dizzy / error red
+  };
+
+  // Ultra-compact squished JRPG chibi sprites (14x11 standing, 15x8 ducking, 17x14 wheelchair)
+  const SPR_RUN_0 = [
+    '...H......H...',
+    '....SHHHHS....',
+    '..SHHHHHHHHS..',
+    '..SSHFFHFFHS..',
+    '..SSHFGFFGFH..',
+    '.W.SSHFFFFH...',
+    '.WWSHHGGHH....',
+    '..SSHHDDHH....',
+    '.S..SDDDDD....',
+    'GS..DDDDDD....',
+    '....D....D....',
+  ];
+  const SPR_RUN_1 = [
+    '...H......H...',
+    '....SHHHHS....',
+    '..SHHHHHHHHS..',
+    '..SSHFFHFFHS..',
+    '..SSHFGFFGFH..',
+    '..WSSHFFFFH...',
+    '.WWSHHGGHH....',
+    '.S.SHHDDHH....',
+    'GS..SDDDDD....',
+    '....DDDDDD....',
+    '......DD......',
+  ];
+  const SPR_DEAD = [
+    '...H......H...',
+    '....SHHHHS....',
+    '..SHHHHHHHHS..',
+    '..SSHFFHFFHS..',
+    '..SSHFRFFRFH..',
+    '.W.SSHFFFFH...',
+    '.WWSHHGGHH....',
+    '..SSHHDDHH....',
+    '.S..SDDDDD....',
+    'GS..DDDDDD....',
+    '....D....D....',
+  ];
+  const SPR_DUCK_0 = [
+    '....H......H...',
+    '....SHHHHHHS...',
+    '.W.SHHHHHHHHS..',
+    '.WWSSHFFHFFHS..',
+    '..SSSHFGFFGFH..',
+    'GS..SSHHGGHH...',
+    '.SS..SDDDDDD...',
+    '.....D....D....',
+  ];
+  const SPR_DUCK_1 = [
+    '....H......H...',
+    '....SHHHHHHS...',
+    '..WSHHHHHHHHS..',
+    '.WWSSHFFHFFHS..',
+    'G.SSSHFGFFGFH..',
+    '.SS.SSHHGGHH...',
+    '.....SDDDDDD...',
+    '.......DD......',
+  ];
+  const SPR_WHEEL_0 = [
+    '.....H......H....',
+    '......SHHHHS.....',
+    '....SHHHHHHHHS...',
+    '....SSHFFHFFHS...',
+    '....SSHFGFFGFH...',
+    '...KWSSHFFFFH....',
+    '...KWSHHGGHH.....',
+    '.YYK.SHHDDHHM....',
+    'OO.K.MMMMMMMK....',
+    '....M..M..M..M...',
+    '...M...G...M..M..',
+    '...M.M.M.M.M..MM.',
+    '....M..M..M..MM..',
+    '.....MMMMM....M..',
+  ];
+  const SPR_WHEEL_1 = [
+    '.....H......H....',
+    '......SHHHHS.....',
+    '....SHHHHHHHHS...',
+    '....SSHFFHFFHS...',
+    '....SSHFGFFGFH...',
+    '...KWSSHFFFFH....',
+    '...KWSHHGGHH.....',
+    'OO.K.SHHDDHHM....',
+    '.YYK.MMMMMMMK....',
+    '....M.M.M.M..M...',
+    '...M...G...M..M..',
+    '...M..M.M..M..MM.',
+    '....M.M.M.M..MM..',
+    '.....MMMMM....M..',
+  ];
+
+  // Minimalist 3x5 pixel bitmap font for stretched ERROR & popups
+  const PX_FONT = {
+    E: ['111', '100', '110', '100', '111'],
+    R: ['110', '101', '110', '101', '101'],
+    O: ['111', '101', '101', '101', '111'],
+    S: ['111', '100', '111', '001', '111'],
+    M: ['101', '111', '111', '101', '101'],
+    A: ['010', '101', '111', '101', '101'],
+    H: ['101', '101', '111', '101', '101'],
+    G: ['111', '100', '101', '101', '111'],
+    V: ['101', '101', '101', '101', '010'],
+    '!': ['1', '1', '1', '0', '1'],
+    '+': ['000', '010', '111', '010', '000'],
+    '5': ['111', '100', '111', '001', '111'],
+    '0': ['111', '101', '101', '101', '111'],
+    ' ': ['00', '00', '00', '00', '00'],
+  };
 
   let hiScore = Number(localStorage.getItem('live2d_dino_hi') || 0) || 0;
   let rafId = null, lastTs = 0, userHidden = false;
   const g = {
-    started: false, over: false, score: 0, speed: 320, t: 0,
-    dino: { x: 56, y: GROUND, vy: 0, duck: false },
-    obs: [], clouds: [{ x: 180, y: 26 }, { x: 470, y: 40 }, { x: 640, y: 20 }],
-    pebbles: Array.from({ length: 24 }, (_, i) => ({ x: i * 32 + Math.random() * 14, y: GROUND + 4 + (i % 3) * 4, w: 2 + (i % 3) * 2 })),
+    started: false, over: false, score: 0, speed: 310, t: 0,
+    wheelchair: false, smashedCount: 0, shake: 0,
+    dino: { x: 52, y: GROUND, vy: 0, duck: false },
+    obs: [], smashed: [], sparks: [], popups: [],
+    clouds: [{ x: 160, y: 24 }, { x: 430, y: 36 }, { x: 620, y: 18 }],
+    pebbles: Array.from({ length: 24 }, (_, i) => ({ x: i * 32 + (i * 7) % 13, y: GROUND + 4 + (i % 3) * 4, w: 3 + (i % 3) * 3 })),
     nextObsIn: 0.9,
   };
 
   function pad5(n) { return String(Math.floor(n)).padStart(5, '0'); }
-  function updateHud() { scoreEl.textContent = `HI ${pad5(hiScore)} · ${pad5(g.score)}`; }
+  function updateHud() {
+    const smashTag = g.smashedCount > 0 ? ` · 创飞 ${g.smashedCount}` : '';
+    scoreEl.textContent = `HI ${pad5(hiScore)} · ${pad5(g.score)}${smashTag}`;
+  }
+  function updateWheelchairBtn() {
+    if (!wheelBtn) return;
+    wheelBtn.classList.toggle('wheelchair-on', g.wheelchair);
+    wheelBtn.textContent = g.wheelchair ? '♿ 轮椅模式: 开 (全创飞!)' : '♿ 轮椅模式: 关';
+  }
 
   function resetRun(startNow = true) {
     g.started = startNow;
     g.over = false;
     g.score = 0;
-    g.speed = 320;
+    g.smashedCount = 0;
+    g.speed = 310;
     g.t = 0;
-    g.dino = { x: 56, y: GROUND, vy: 0, duck: false };
+    g.shake = 0;
+    g.dino = { x: 52, y: GROUND, vy: 0, duck: false };
     g.obs = [];
-    g.nextObsIn = 0.75;
+    g.smashed = [];
+    g.sparks = [];
+    g.popups = [];
+    g.nextObsIn = 0.72;
     updateHud();
+  }
+
+  function toggleWheelchair() {
+    g.wheelchair = !g.wheelchair;
+    updateWheelchairBtn();
+    if (g.wheelchair) {
+      if (!g.started) resetRun(true);
+      else if (g.over) {
+        g.over = false;
+        g.obs = [];
+        g.nextObsIn = 0.45;
+      }
+      // Burst of emerald sparks when activating wheelchair turbo!
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12;
+        g.sparks.push({
+          x: g.dino.x + 24, y: g.dino.y - 16,
+          vx: Math.cos(a) * (80 + Math.random() * 90),
+          vy: Math.sin(a) * (70 + Math.random() * 80) - 40,
+          c: i % 2 === 0 ? '#56e3b8' : '#ffe066',
+          s: 3, life: 0.45,
+        });
+      }
+    }
+    ensureLoop();
   }
 
   function jump() {
     if (wrap.style.display === 'none') return;
-    if (!g.started) { resetRun(true); g.dino.vy = -470; return; }
+    if (!g.started) { resetRun(true); g.dino.vy = -465; return; }
     if (g.over) { resetRun(true); return; }
-    if (g.dino.y >= GROUND - 1) g.dino.vy = -470;
+    if (g.dino.y >= GROUND - 1) g.dino.vy = -465;
   }
 
-  function drawDino(x, y, duck, frame, dead) {
-    ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
-    if (duck && y >= GROUND - 1) {
-      ctx.fillRect(x, y - 16, 26, 10);
-      ctx.fillRect(x + 22, y - 20, 14, 10);
-      ctx.fillRect(x - 6, y - 14, 8, 5);
-      ctx.fillStyle = '#222';
-      ctx.fillRect(x + 29, y - 18, 3, 3);
-      ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
-      if (frame % 2 === 0) { ctx.fillRect(x + 6, y - 6, 4, 6); ctx.fillRect(x + 15, y - 6, 4, 4); }
-      else { ctx.fillRect(x + 6, y - 6, 4, 4); ctx.fillRect(x + 15, y - 6, 4, 6); }
+  function drawSprite(grid, ox, bottomY, scale = PX) {
+    const h = grid.length * scale;
+    const topY = Math.round(bottomY - h);
+    const rx = Math.round(ox);
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r];
+      for (let c = 0; c < row.length; c++) {
+        const ch = row[c];
+        if (ch === '.') continue;
+        const col = PAL[ch];
+        if (!col) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(rx + c * scale, topY + r * scale, scale, scale);
+      }
+    }
+  }
+
+  function drawPixelWord(word, x, y, cw, ch, color, shadowColor = null) {
+    let curX = 0;
+    const gap = cw < 2 ? 2 : 1;
+    const shX = cw < 2 ? 0 : Math.max(1, Math.round(cw * 0.5));
+    const shY = Math.max(1, Math.round(ch * 0.22));
+    for (const chKey of word) {
+      const glyph = PX_FONT[chKey] || PX_FONT[' '];
+      const gw = glyph[0].length;
+      for (let r = 0; r < glyph.length; r++) {
+        for (let c = 0; c < gw; c++) {
+          if (glyph[r][c] !== '1') continue;
+          const px = Math.round(x + (curX + c) * cw);
+          const py = Math.round(y + r * ch);
+          if (shadowColor) {
+            ctx.fillStyle = shadowColor;
+            ctx.fillRect(px + shX, py + shY, Math.ceil(cw), Math.ceil(ch));
+          }
+          ctx.fillStyle = color;
+          ctx.fillRect(px, py, Math.ceil(cw), Math.ceil(ch));
+        }
+      }
+      curX += gw + gap;
+    }
+  }
+
+  function drawErrorObs(o, frame) {
+    const jitter = (o.kind === 'air' && (frame % 4 === 0)) ? 2 : 0;
+    const bob = o.kind === 'air' ? ((frame % 2 === 0) ? -2 : 2) : 0;
+    const col = o.kind === 'air'
+      ? ((frame % 3 === 0) ? '#ff7a45' : '#ff3b6b')
+      : '#ff4d4f';
+    const shd = o.kind === 'air' ? '#5e172a' : '#571519';
+    if (o.count === 2) {
+      drawPixelWord('ERROR', o.x + jitter, o.y + bob, o.cw, o.ch, col, shd);
+      drawPixelWord('ERROR', o.x + o.singleW + 4 + jitter, o.y + 6 + bob, o.cw, Math.max(4, o.ch - 1), '#ff6b6b', shd);
+    } else {
+      drawPixelWord('ERROR', o.x + jitter, o.y + bob, o.cw, o.ch, col, shd);
+    }
+  }
+
+  function drawDragonGirl(frame) {
+    const { x, y, duck } = g.dino;
+    if (g.wheelchair) {
+      // Subtle emerald-gold speed aura lines behind wheelchair
+      if (g.started && !g.over) {
+        ctx.fillStyle = 'rgba(86,227,184,0.35)';
+        ctx.fillRect(Math.round(x - 18 - (frame % 3) * 4), Math.round(y - 26), 14, 2);
+        ctx.fillRect(Math.round(x - 24 - ((frame + 1) % 3) * 5), Math.round(y - 12), 18, 2);
+        ctx.fillStyle = 'rgba(255,224,102,0.35)';
+        ctx.fillRect(Math.round(x - 14 - ((frame + 2) % 3) * 4), Math.round(y - 18), 10, 2);
+      }
+      drawSprite(frame % 2 === 0 ? SPR_WHEEL_0 : SPR_WHEEL_1, x - 4, y, PX);
       return;
     }
-    ctx.fillRect(x + 12, y - 34, 16, 12);
-    ctx.fillRect(x + 14, y - 36, 12, 2);
-    ctx.fillRect(x + 22, y - 24, 6, 2);
-    ctx.fillStyle = '#222';
-    ctx.fillRect(x + 17, y - 32, 3, 3);
-    ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
-    ctx.fillRect(x + 6, y - 22, 14, 14);
-    ctx.fillRect(x + 2, y - 18, 6, 10);
-    ctx.fillRect(x - 2, y - 22, 5, 8);
-    ctx.fillRect(x + 20, y - 18, 5, 3);
-    if (y < GROUND - 1) {
-      ctx.fillRect(x + 7, y - 8, 4, 8);
-      ctx.fillRect(x + 14, y - 8, 4, 8);
-    } else if (frame % 2 === 0) {
-      ctx.fillRect(x + 7, y - 8, 4, 8);
-      ctx.fillRect(x + 14, y - 8, 4, 4);
+    if (g.over) {
+      drawSprite(SPR_DEAD, x, y, PX);
+      drawPixelWord('!', x + 18, y - 48, 2, 2, '#ff4d4f');
+      return;
+    }
+    if (duck && y >= GROUND - 1) {
+      drawSprite(frame % 2 === 0 ? SPR_DUCK_0 : SPR_DUCK_1, x - 2, y, PX);
+      return;
+    }
+    const spr = (y < GROUND - 1) ? SPR_RUN_0 : (frame % 2 === 0 ? SPR_RUN_0 : SPR_RUN_1);
+    drawSprite(spr, x, y, PX);
+  }
+
+  function smashObstacle(o) {
+    g.smashedCount += 1;
+    g.score += 50;
+    g.shake = 0.11;
+    g.smashed.push({
+      ...o,
+      vx: 440 + Math.random() * 260,
+      vy: -(250 + Math.random() * 210),
+      rot: 0,
+      vrot: (Math.random() < 0.5 ? 1 : -1) * (9 + Math.random() * 7),
+      life: 1.35,
+    });
+    const ix = o.x + o.w * 0.35, iy = o.y + o.h * 0.5;
+    for (let i = 0; i < 12; i++) {
+      const ang = -Math.PI * 0.75 + Math.random() * Math.PI * 1.1;
+      const spd = 110 + Math.random() * 240;
+      g.sparks.push({
+        x: ix, y: iy,
+        vx: Math.cos(ang) * spd + 140,
+        vy: Math.sin(ang) * spd - 60,
+        c: i % 3 === 0 ? '#ff4d4f' : (i % 3 === 1 ? '#ffe066' : '#56e3b8'),
+        s: i % 2 === 0 ? 3 : 2,
+        life: 0.48 + Math.random() * 0.2,
+      });
+    }
+    g.popups.push({ text: '+50', x: Math.max(g.dino.x + 28, ix), y: Math.max(22, iy - 12), vy: -52, life: 0.65 });
+  }
+
+  function spawnObstacle() {
+    const allowAir = (g.score > 160 || g.wheelchair) && Math.random() < 0.32;
+    if (allowAir) {
+      // Horizontally stretched flying pixel ERROR (19 cols x 5 rows)
+      const cw = 3, ch = Math.random() < 0.5 ? 2 : 3;
+      const w = 19 * cw, h = 5 * ch;
+      const heights = g.wheelchair
+        ? [GROUND - 24, GROUND - 38, GROUND - 50]
+        : [GROUND - 22, GROUND - 38, GROUND - 56];
+      g.obs.push({ kind: 'air', x: W + 24, y: heights[Math.floor(Math.random() * heights.length)], w, h, cw, ch, count: 1, singleW: w });
     } else {
-      ctx.fillRect(x + 7, y - 8, 4, 4);
-      ctx.fillRect(x + 14, y - 8, 4, 8);
+      // Vertically stretched ground pixel ERROR (replaces cactus)
+      const variant = Math.random();
+      if (variant < 0.34) {
+        // Tall skinny stretched ERROR (gap=2 => 5*3 + 4*2 = 23 cols)
+        const cw = 1, ch = 8;
+        const w = 23 * cw, h = 5 * ch;
+        g.obs.push({ kind: 'ground', x: W + 24, y: GROUND - h, w, h, cw, ch, count: 1, singleW: w });
+      } else if (variant < 0.68) {
+        // Medium wide stretched ERROR
+        const cw = 2, ch = Math.random() < 0.5 ? 6 : 5;
+        const w = 19 * cw, h = 5 * ch;
+        g.obs.push({ kind: 'ground', x: W + 24, y: GROUND - h, w, h, cw, ch, count: 1, singleW: w });
+      } else {
+        // Double stretched ERROR pillars
+        const cw = 1, ch = 7;
+        const sw = 23 * cw, h = 5 * ch;
+        g.obs.push({ kind: 'ground', x: W + 24, y: GROUND - h, w: sw * 2 + 6, h, cw, ch, count: 2, singleW: sw });
+      }
     }
-  }
-
-  function drawCactus(o) {
-    ctx.fillStyle = '#52c48c';
-    for (let i = 0; i < o.count; i++) {
-      const cx = o.x + i * 13;
-      const h = o.h - (i % 2) * 5;
-      ctx.fillRect(cx + 3, GROUND - h, 5, h);
-      ctx.fillRect(cx, GROUND - h + 7, 3, 7);
-      ctx.fillRect(cx, GROUND - h + 11, 4, 3);
-      ctx.fillRect(cx + 8, GROUND - h + 5, 3, 8);
-      ctx.fillRect(cx + 7, GROUND - h + 10, 4, 3);
-    }
-  }
-
-  function drawBird(o, frame) {
-    ctx.fillStyle = '#7bb8f7';
-    ctx.fillRect(o.x, o.y + 4, 22, 7);
-    ctx.fillRect(o.x - 5, o.y + 6, 6, 4);
-    if (frame % 2 === 0) ctx.fillRect(o.x + 6, o.y - 4, 8, 8);
-    else ctx.fillRect(o.x + 6, o.y + 10, 8, 7);
   }
 
   function tick(ts) {
@@ -1274,8 +1612,9 @@ $('#btnStopJob').onclick = async () => {
 
     if (g.started && !g.over) {
       g.t += dt;
-      g.speed = Math.min(620, 320 + g.score * 0.28);
-      g.score += dt * 15;
+      const baseSpd = Math.min(600, 310 + g.score * 0.22);
+      g.speed = g.wheelchair ? Math.min(690, baseSpd + 95) : baseSpd;
+      g.score += dt * (g.wheelchair ? 18 : 15);
       if (g.score > hiScore) {
         hiScore = Math.floor(g.score);
         localStorage.setItem('live2d_dino_hi', String(hiScore));
@@ -1287,71 +1626,138 @@ $('#btnStopJob').onclick = async () => {
       g.dino.y += g.dino.vy * dt;
       if (g.dino.y >= GROUND) { g.dino.y = GROUND; g.dino.vy = 0; }
 
+      // Emit pixel turbo sparks behind wheelchair
+      if (g.wheelchair && Math.random() < 0.45) {
+        g.sparks.push({
+          x: g.dino.x - 4, y: g.dino.y - 11 - Math.random() * 8,
+          vx: -120 - Math.random() * 90, vy: (Math.random() - 0.5) * 45,
+          c: Math.random() < 0.5 ? '#ff8a3d' : '#56e3b8', s: 2, life: 0.24,
+        });
+      }
+
       g.nextObsIn -= dt;
       if (g.nextObsIn <= 0) {
-        const allowBird = g.score > 220 && Math.random() < 0.28;
-        if (allowBird) {
-          const heights = [GROUND - 22, GROUND - 40, GROUND - 54];
-          g.obs.push({ kind: 'bird', x: W + 20, y: heights[Math.floor(Math.random() * heights.length)], w: 22, h: 14 });
-        } else {
-          const cnt = Math.random() < 0.35 ? 2 : 1;
-          const ch = Math.random() < 0.45 ? 34 : 24;
-          g.obs.push({ kind: 'cactus', x: W + 20, y: GROUND - ch, w: cnt * 13 - 2, h: ch, count: cnt });
-        }
-        g.nextObsIn = Math.max(0.58, 1.35 - g.speed / 1200) + Math.random() * 0.55;
+        spawnObstacle();
+        const pace = g.wheelchair ? 0.78 : 1.0;
+        g.nextObsIn = (Math.max(0.52, 1.28 - g.speed / 1250) + Math.random() * 0.48) * pace;
       }
       for (const o of g.obs) o.x -= g.speed * dt;
-      g.obs = g.obs.filter(o => o.x + o.w > -20);
+      g.obs = g.obs.filter(o => o.x + o.w > -30);
 
       for (const c of g.clouds) { c.x -= g.speed * 0.14 * dt; if (c.x < -50) c.x = W + 30; }
-      for (const p of g.pebbles) { p.x -= g.speed * dt; if (p.x < -10) p.x = W + Math.random() * 20; }
+      for (const p of g.pebbles) { p.x -= g.speed * dt; if (p.x < -12) p.x = W + Math.random() * 20; }
 
-      const dBox = g.dino.duck && g.dino.y >= GROUND - 1
-        ? { x: g.dino.x + 4, y: g.dino.y - 16, w: 28, h: 14 }
-        : { x: g.dino.x + 6, y: g.dino.y - 31, w: 18, h: 28 };
+      // Hitbox: in Wheelchair Mode, generous emerald bumper sweeps ALL ground & flying ERRORs!
+      const dBox = g.wheelchair
+        ? { x: g.dino.x - 2, y: Math.min(g.dino.y - 58, GROUND - 62), w: 54, h: 66 }
+        : (g.dino.duck && g.dino.y >= GROUND - 1
+          ? { x: g.dino.x + 6, y: g.dino.y - 21, w: 32, h: 19 }
+          : { x: g.dino.x + 9, y: g.dino.y - 30, w: 24, h: 28 });
+
+      const keepObs = [];
       for (const o of g.obs) {
-        const oBox = { x: o.x + 2, y: o.y + 2, w: o.w - 4, h: o.h - 4 };
-        if (dBox.x < oBox.x + oBox.w && dBox.x + dBox.w > oBox.x && dBox.y < oBox.y + oBox.h && dBox.y + dBox.h > oBox.y) {
-          g.over = true;
-          break;
+        const oBox = { x: o.x + 2, y: o.y + 2, w: Math.max(4, o.w - 4), h: Math.max(4, o.h - 4) };
+        const hit = dBox.x < oBox.x + oBox.w && dBox.x + dBox.w > oBox.x && dBox.y < oBox.y + oBox.h && dBox.y + dBox.h > oBox.y;
+        if (hit) {
+          if (g.wheelchair) {
+            smashObstacle(o);
+            continue;
+          } else {
+            g.over = true;
+          }
         }
+        keepObs.push(o);
       }
+      g.obs = keepObs;
     } else if (!g.started) {
       g.t += dt * 0.7;
-      for (const c of g.clouds) { c.x -= 28 * dt; if (c.x < -50) c.x = W + 30; }
-      for (const p of g.pebbles) { p.x -= 110 * dt; if (p.x < -10) p.x = W + Math.random() * 20; }
+      for (const c of g.clouds) { c.x -= 24 * dt; if (c.x < -50) c.x = W + 30; }
+      for (const p of g.pebbles) { p.x -= 100 * dt; if (p.x < -12) p.x = W + Math.random() * 20; }
     }
 
-    ctx.fillStyle = '#202020';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#333333';
+    // Update flying smashed ERRORs, pixel sparks, popups & micro screen-shake
+    if (g.shake > 0) g.shake = Math.max(0, g.shake - dt);
+    for (const s of g.smashed) {
+      s.vy += 1050 * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.rot += s.vrot * dt;
+      s.life -= dt;
+    }
+    g.smashed = g.smashed.filter(s => s.life > 0 && s.x < W + 160 && s.y < H + 120);
+    for (const sp of g.sparks) {
+      sp.vy += 420 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.life -= dt;
+    }
+    g.sparks = g.sparks.filter(sp => sp.life > 0);
+    for (const pp of g.popups) {
+      pp.y += pp.vy * dt;
+      pp.life -= dt;
+    }
+    g.popups = g.popups.filter(pp => pp.life > 0);
+
+    // Render crisp minimalist pixel scene
+    ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    if (g.shake > 0) {
+      const mag = Math.ceil((g.shake / 0.11) * 3);
+      ctx.translate(Math.round((Math.random() - 0.5) * 2 * mag), Math.round((Math.random() - 0.5) * 2 * mag));
+    }
+
+    ctx.fillStyle = '#1b1d22';
+    ctx.fillRect(-6, -6, W + 12, H + 12);
+
+    // Minimalist pixel clouds
+    ctx.fillStyle = '#2d323c';
     for (const c of g.clouds) {
-      ctx.fillRect(c.x, c.y, 28, 7);
-      ctx.fillRect(c.x + 6, c.y - 4, 14, 5);
+      const cx = Math.round(c.x), cy = Math.round(c.y);
+      ctx.fillRect(cx, cy, 24, 6);
+      ctx.fillRect(cx + 6, cy - 3, 12, 3);
     }
-    ctx.fillStyle = '#4a4a4a';
-    ctx.fillRect(0, GROUND, W, 1);
-    for (const p of g.pebbles) ctx.fillRect(p.x, p.y, p.w, 2);
 
-    const frame = Math.floor(g.t * 10);
-    for (const o of g.obs) {
-      if (o.kind === 'bird') drawBird(o, frame);
-      else drawCactus(o);
+    // Crisp pixel ground
+    ctx.fillStyle = g.wheelchair ? '#10a37f' : '#4a5260';
+    ctx.fillRect(0, GROUND, W, 2);
+    ctx.fillStyle = '#383f4c';
+    for (const p of g.pebbles) ctx.fillRect(Math.round(p.x), Math.round(p.y), p.w, 2);
+
+    const frame = Math.floor(g.t * (g.wheelchair ? 14 : 10));
+    for (const o of g.obs) drawErrorObs(o, frame);
+
+    // Draw smashed ERRORs tumbling & flying off!
+    for (const s of g.smashed) {
+      ctx.save();
+      ctx.translate(Math.round(s.x + s.w * 0.5), Math.round(s.y + s.h * 0.5));
+      ctx.rotate(s.rot);
+      drawErrorObs({ ...s, x: -s.w * 0.5, y: -s.h * 0.5 }, frame);
+      ctx.restore();
     }
-    drawDino(g.dino.x, g.dino.y, g.dino.duck, frame, g.over);
+
+    // Draw GPT Dragon Girl
+    drawDragonGirl(frame);
+
+    // Pixel sparks & +50 popups
+    for (const sp of g.sparks) {
+      ctx.fillStyle = sp.c;
+      ctx.fillRect(Math.round(sp.x), Math.round(sp.y), sp.s, sp.s);
+    }
+    for (const pp of g.popups) {
+      drawPixelWord(pp.text, pp.x, pp.y, 2, 2, '#56e3b8', '#153a2e');
+    }
 
     if (!g.started) {
-      ctx.fillStyle = '#9c9c9c';
-      ctx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
-      ctx.fillText('进程持续运行中 · 点击画面或按 Space 开始跳仙人掌', 110, 56);
+      ctx.fillStyle = '#a4b0c0';
+      ctx.font = '11px ui-monospace, Consolas, "Microsoft YaHei", sans-serif';
+      ctx.fillText('进程持续运行中 · 点击 / 空格跳 ERROR · 按 W 开♿轮椅模式全创飞', 112, 54);
     } else if (g.over) {
-      ctx.fillStyle = '#ececec';
-      ctx.font = 'bold 14px ui-monospace, Consolas, monospace';
-      ctx.fillText('GAME OVER', W / 2 - 42, 48);
-      ctx.fillStyle = '#9c9c9c';
-      ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif';
-      ctx.fillText('按 Space 或点击画面再来一局', W / 2 - 72, 68);
+      drawPixelWord('GAME OVER', W / 2 - 58, 34, 3, 3, '#f1f5f9', '#571519');
+      ctx.fillStyle = '#9ea8b8';
+      ctx.font = '11px ui-monospace, Consolas, "Microsoft YaHei", sans-serif';
+      ctx.fillText('按 Space / 点击重开 · 或按 W 开启♿轮椅模式直接创飞所有 ERROR', W / 2 - 168, 68);
     }
+    ctx.restore();
 
     rafId = requestAnimationFrame(tick);
   }
@@ -1364,12 +1770,14 @@ $('#btnStopJob').onclick = async () => {
   }
 
   canvas.addEventListener('pointerdown', e => { e.preventDefault(); jump(); });
+  if (wheelBtn) wheelBtn.onclick = e => { e.stopPropagation(); toggleWheelchair(); };
   window.addEventListener('keydown', e => {
     if (wrap.style.display === 'none') return;
     const tag = (document.activeElement?.tagName || '').toUpperCase();
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
     else if (e.code === 'ArrowDown') { e.preventDefault(); g.dino.duck = true; }
+    else if (e.code === 'KeyW') { e.preventDefault(); toggleWheelchair(); }
   });
   window.addEventListener('keyup', e => {
     if (e.code === 'ArrowDown') g.dino.duck = false;
@@ -1379,7 +1787,7 @@ $('#btnStopJob').onclick = async () => {
     const showing = wrap.style.display !== 'none';
     userHidden = showing;
     wrap.style.display = showing ? 'none' : 'block';
-    if (!showing) { updateHud(); ensureLoop(); }
+    if (!showing) { updateHud(); updateWheelchairBtn(); ensureLoop(); }
   };
 
   window.DinoRunner = {
@@ -1387,11 +1795,12 @@ $('#btnStopJob').onclick = async () => {
       dotEl.style.background = running ? 'var(--ok)' : (status === 'completed' ? 'var(--accent)' : 'var(--warn)');
       dotEl.style.animation = running ? 'dinoPulse 1.2s infinite' : 'none';
       statusEl.textContent = running
-        ? '后台进程运行中 · 按空格 / ↑ / 点击跳跃，↓ 下蹲'
-        : (status === 'completed' ? '✅ 后台任务已完成！（可继续玩或点「🦖 小恐龙」收起）' : '后台任务已停止');
+        ? '后台进程运行中 · 空格 / ↑ / 点击跳跃，↓ 下蹲，W 轮椅模式'
+        : (status === 'completed' ? '✅ 后台任务已完成！（可继续玩或点「🐉 龙娘小游戏」收起）' : '后台任务已停止');
       if (running && !userHidden) {
         wrap.style.display = 'block';
         updateHud();
+        updateWheelchairBtn();
         ensureLoop();
       } else if (!running && !g.started) {
         wrap.style.display = 'none';
@@ -1426,6 +1835,7 @@ function enterNewProjectDraft() {
   $('#gatePanel').style.display = 'none';
   $('#btnRunSplit').disabled = true;
   $('#autoPipeBar').style.display = 'none';
+  $('#btnResumeJob').style.display = 'none';
   $('#jobStatusBadge').className = 'badge';
   $('#jobStatusBadge').textContent = '空闲';
   $('#studioLog').textContent = '已进入新建项目模式：填写项目名并上传参考图后，可点「📁 仅创建项目」先建项，或直接点「🚀 开始生图」。';
@@ -2220,6 +2630,12 @@ async function loadEnvStatus() {
   const st = await fetch('/api/studio/env').then(r => r.json());
   $('#envApiBase').value = st.agent_api_base || '';
   $('#envApiModel').value = st.agent_model || '';
+  if ($('#envKaggleUrl')) $('#envKaggleUrl').value = st.kaggle_url || '';
+  if ($('#kaggleStatusHint')) {
+    $('#kaggleStatusHint').textContent = st.kaggle_url
+      ? `已配置 Kaggle 隧道：${st.kaggle_url}（导入 deploy/kaggle_live2d_worker.ipynb 免费用双 T4）`
+      : '无本机大显存时：将 deploy/kaggle_live2d_worker.ipynb 导入 Kaggle（开 GPU T4×2 + Internet）即可免费获得 30h/周云端算力。';
+  }
   if (st.hf_backend && $('#selComputeBackend')) {
     const validVals = Array.from($('#selComputeBackend').options).map(o => o.value);
     if (validVals.includes(st.hf_backend)) $('#selComputeBackend').value = st.hf_backend;
@@ -2241,11 +2657,14 @@ $('#btnSaveEnv').onclick = async () => {
       LIVE2D_AGENT_MODEL: $('#envApiModel').value.trim(),
       LIVE2D_AGENT_API_KEY: $('#envApiKey').value.trim(),
       HF_TOKEN: $('#envHfToken').value.trim(),
+      LIVE2D_KAGGLE_URL: $('#envKaggleUrl') ? $('#envKaggleUrl').value.trim() : '',
+      LIVE2D_KAGGLE_TOKEN: $('#envKaggleToken') ? $('#envKaggleToken').value.trim() : '',
     }),
   }).then(r => r.json());
   if (res.ok) {
     $('#envApiKey').value = '';
     $('#envHfToken').value = '';
+    if ($('#envKaggleToken')) $('#envKaggleToken').value = '';
     await loadEnvStatus();
     refreshZeroGpuQuota();
     appendStudioLog('已更新本地 .env 环境配置。');
@@ -2253,13 +2672,69 @@ $('#btnSaveEnv').onclick = async () => {
     appendStudioLog('保存 .env 失败: ' + res.error);
   }
 };
+if ($('#btnCheckKaggle')) {
+  $('#btnCheckKaggle').onclick = async () => {
+    const hint = $('#kaggleStatusHint');
+    hint.textContent = '正在检测 Kaggle Dual-T4 Worker 连通性…';
+    try {
+      const kurl = $('#envKaggleUrl').value.trim();
+      const ktok = $('#envKaggleToken').value.trim();
+      const qs = new URLSearchParams();
+      if (kurl) qs.set('url', kurl);
+      if (ktok) qs.set('token', ktok);
+      const r = await fetch('/api/studio/kaggle_status?' + qs.toString()).then(x => x.json());
+      if (r.ok) {
+        hint.style.color = 'var(--ok)';
+        hint.textContent = `✅ Kaggle 在线 (${r.latency_ms || 0}ms) · GPUs: ${(r.gpus || []).join(', ') || 'T4×2'} · SeeThrough=${r.seethrough_ready ? '就绪' : '加载中'}`;
+      } else {
+        hint.style.color = 'var(--warn)';
+        hint.textContent = '⚠️ ' + (r.error || 'Kaggle Worker 未连接');
+      }
+    } catch (e) {
+      hint.style.color = 'var(--warn)';
+      hint.textContent = '⚠️ 检测失败: ' + e.message;
+    }
+  };
+}
 
 /* ==================== BOOTSTRAP ==================== */
+if ($('#selComputeBackend')) {
+  $('#selComputeBackend').addEventListener('change', e => {
+    try { localStorage.setItem('live2d_compute_backend', e.target.value); } catch (err) {}
+  });
+}
+
 async function boot() {
   const health = await fetch('/api/health').then(r => r.json());
   $('#globalDot').classList.add('ready');
   $('#globalStatus').textContent = health.model ? `在线 · 模型 ${health.model}` : '在线 · 生图工作台就绪';
-  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(), loadModelList(), refreshZeroGpuQuota()]);
+
+  // Restore active project across browser refreshes, prioritizing any currently running server job!
+  let savedProj = null;
+  try { savedProj = localStorage.getItem('live2d_active_project') || null; } catch (e) {}
+  let activeJobs = [];
+  try {
+    const jr = await fetch('/api/studio/jobs?active_only=1').then(r => r.json());
+    activeJobs = jr.jobs || [];
+  } catch (e) {}
+
+  let initialProject = null;
+  if (savedProj && activeJobs.some(j => j.project === savedProj)) {
+    initialProject = savedProj;
+  } else if (activeJobs.length) {
+    initialProject = activeJobs[0].project;
+  } else if (savedProj) {
+    initialProject = savedProj;
+  }
+
+  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(initialProject), loadModelList(), refreshZeroGpuQuota()]);
+  try {
+    const savedBackend = localStorage.getItem('live2d_compute_backend');
+    if (savedBackend && $('#selComputeBackend')) {
+      const validVals = Array.from($('#selComputeBackend').options).map(o => o.value);
+      if (validVals.includes(savedBackend)) $('#selComputeBackend').value = savedBackend;
+    }
+  } catch (e) {}
 
   try {
     const es = new EventSource('/api/events');

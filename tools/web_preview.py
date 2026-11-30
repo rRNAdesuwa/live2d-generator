@@ -244,6 +244,12 @@ def start_server(
                 from hf_l40s_manager import get_zerogpu_quota
                 self._send_json(200, get_zerogpu_quota())
                 return
+            if url == '/api/studio/kaggle_status':
+                from kaggle_gpu_backend import check_kaggle_worker
+                kurl = (qs.get('url') or [''])[0]
+                ktok = (qs.get('token') or [''])[0]
+                self._send_json(200, check_kaggle_worker(kurl, ktok))
+                return
             if url == '/api/studio/env':
                 try:
                     st = save_env_values(payload)
@@ -267,9 +273,16 @@ def start_server(
                     self._send_json(400, {'error': 'name required'})
                     return
                 try:
-                    self._send_json(200, get_project_status(name))
+                    st = get_project_status(name)
+                    st['active_job'] = runner.get_active_job_for_project(name)
+                    self._send_json(200, st)
                 except Exception as exc:
                     self._send_json(400, {'error': str(exc)})
+                return
+            if url == '/api/studio/jobs':
+                proj = (qs.get('project') or [''])[0] or None
+                active_only = (qs.get('active_only') or ['0'])[0] in ('1', 'true', 'yes')
+                self._send_json(200, {'jobs': runner.list_jobs(project=proj, active_only=active_only)})
                 return
             if url == '/api/studio/job':
                 jid = (qs.get('id') or [''])[0]
@@ -636,6 +649,23 @@ def start_server(
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
 
+            if url == '/api/studio/resume':
+                try:
+                    project = (payload.get('project') or '').strip()
+                    if not project:
+                        self._send_json(400, {'ok': False, 'error': '请先选择要继续的项目'})
+                        return
+                    compute_backend = (payload.get('compute_backend') or '').strip()
+                    if not compute_backend:
+                        compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
+                    extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
+                    att_val = int(payload['attempt']) if payload.get('attempt') not in (None, '') else None
+                    out = runner.start_resume_pipeline(project, extra_env=extra_env, attempt=att_val)
+                    self._send_json(200 if out.get('ok') else 400, out)
+                except Exception as exc:
+                    self._send_json(400, {'ok': False, 'error': str(exc)})
+                return
+
             if url == '/api/studio/split':
                 try:
                     project = payload['project']
@@ -653,7 +683,11 @@ def start_server(
                     if not compute_backend:
                         compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu') is True else 'local'
                     extra_env = {'LIVE2D_HF_BACKEND': compute_backend}
-                    job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
+                    job = runner.start_autonomous_pipeline(
+                        project,
+                        extra_env=extra_env,
+                        resume_from_checkpoints=bool(payload.get('resume', True)),
+                    )
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id']})
                 except Exception as exc:
                     self._send_json(400, {'ok': False, 'error': str(exc)})

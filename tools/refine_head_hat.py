@@ -323,7 +323,7 @@ def main() -> int:
     ap.add_argument("--output", required=True, type=Path, help="New output directory (e.g. .../head_refine/hat_01)")
     ap.add_argument("--crop", required=True, help="Head+hat crop box 'x0,y0,x1,y1' in original PNG coordinates")
     ap.add_argument("--headwear-prompt", default="", help="English headwear description (auto-prefixed with 'headwear, ')")
-    ap.add_argument("--backend", choices=("local", "hf"), default="local")
+    ap.add_argument("--backend", choices=("local", "hf", "kaggle"), default="local")
     ap.add_argument("--resolution", type=int, choices=(512, 768, 1024, 1280), default=1280,
                     help="Target full-body canvas resolution to align outputs onto (default 1280)")
     ap.add_argument("--infer-resolution", type=int, choices=(512, 768, 1024, 1280), default=None,
@@ -346,6 +346,10 @@ def main() -> int:
     if args.backend == "local":
         infer_res = args.infer_resolution or 768
         receipt = run_local(source, out, box, prompt, args.resolution, infer_res, args.steps, args.seed, not args.no_depth)
+    elif args.backend == "kaggle":
+        sys.path.insert(0, str(ROOT / "tools"))
+        from kaggle_gpu_backend import kaggle_refine_head
+        receipt = kaggle_refine_head(source, out, crop_xyxy=box, headwear_prompt=prompt, resolution=args.resolution, steps=args.steps, seed=args.seed)
     else:
         receipt = run_hf(source, out, box, prompt, args.resolution, args.steps, args.seed, args.retry)
 

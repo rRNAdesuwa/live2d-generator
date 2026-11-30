@@ -98,12 +98,30 @@ def _open_and_wait(cmo3_path: Path, timeout: float = 60.0) -> None:
     raise RuntimeError(f"Timed out waiting for Cubism Editor to open {target}")
 
 
-def ensure_editor_bridge(log_fn: Callable[[str], None] | None = None) -> dict:
-    """Ensure local Cubism Live Editor bridge (127.0.0.1:47849/api) is running and responsive."""
+def ensure_editor_bridge(log_fn: Callable[[str], None] | None = None, max_open_docs: int = 6) -> dict:
+    """Ensure local Cubism Live Editor bridge (127.0.0.1:47849/api) is running and responsive.
+
+    Automatically recycles the Editor JVM when too many 4K `.cmo3` documents have accumulated
+    in RAM (each rig opens 3+ 4K models; keeping 30+ open exhausts Java heap and causes HTTP 500/timeouts).
+    """
     try:
         st = _editor_api({"op": "status"}, timeout=10.0)
         if isinstance(st, dict) and st.get("pid"):
-            return st
+            open_docs = st.get("documents") or []
+            if len(open_docs) < max_open_docs:
+                return st
+            old_pid = int(st["pid"])
+            if log_fn:
+                log_fn(f"[Rig] Cubism Editor 已累积打开 {len(open_docs)} 个 4K 工程，自动重启清理内存 (pid={old_pid})...")
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(old_pid)],
+                    capture_output=True,
+                    timeout=15,
+                )
+            except Exception:
+                pass
+            time.sleep(2.0)
     except Exception:
         pass
 
@@ -173,7 +191,12 @@ def _compute_reconstruction_mismatch(split_root: Path, qwen_dir: Path) -> tuple[
     if src.shape != rec.shape:
         return {"checked": False, "missing_garment_warning": False, "error": "shape_mismatch"}, None
 
-    fg = (src[..., 3] > 24) | (rec[..., 3] > 24)
+    # Use reconstruction.png alpha as the true character foreground mask — src_img.png often
+    # has opaque white/gray studio background inside the portrait letterbox (alpha=255),
+    # which would otherwise dilute mismatch ratios by 2-3x.
+    fg = rec[..., 3] > 24
+    if not fg.any():
+        fg = src[..., 3] > 24
     ys, xs = np.where(fg)
     if not len(xs):
         return {"checked": False, "missing_garment_warning": False}, None
@@ -376,11 +399,16 @@ def inspect_split_layers(project_dir: Path, attempt: int) -> dict:
         diff_heatmap=diff_heatmap,
     )
 
+    fw_px = int((layers.get("footwear") or {}).get("px") or 0)
+    lw_bbox = (layers.get("legwear") or {}).get("bbox")
+    footwear_missing_warning = bool(fw_px < 150 and lw_bbox is not None)
+
     return {
         "ok": True,
         "attempt": attempt,
         "canvas_size": canvas_size,
         "missing_essential": missing_essential,
+        "footwear_missing_warning": footwear_missing_warning,
         "layers": layers,
         "scalp_check": scalp_info,
         "headwear_hint": head_clip_hint,
@@ -566,6 +594,83 @@ def _split_wrap_layer_back_front(
     return back_out, front_out
 
 
+def _merge_leg_and_footwear_occlusion_aware(
+    leg_p: Path,
+    fw_p: Path,
+    src_p: Path,
+    out_p: Path,
+    canvas_size: tuple[int, int],
+) -> Path:
+    """Merge native SeeThrough legwear.png and footwear.png into one seamless ArtMesh while
+    strictly respecting real ankle/shoe-collar occlusion (rear inner shoe collar behind sock,
+    front shoe tongue/vamp in front of sock). Uses src_img.png ONLY to resolve the binary Z-order
+    inside the upper collar overlap — zero pixels are ever copied from src_img.png!
+    """
+    import cv2
+    from scipy.ndimage import gaussian_filter
+
+    cw, ch = canvas_size
+    leg_im = Image.open(leg_p).convert("RGBA")
+    fw_im = Image.open(fw_p).convert("RGBA")
+    if leg_im.size != (cw, ch):
+        leg_im = leg_im.resize((cw, ch), Image.Resampling.LANCZOS)
+    if fw_im.size != (cw, ch):
+        fw_im = fw_im.resize((cw, ch), Image.Resampling.LANCZOS)
+
+    if not src_p.is_file():
+        comp = leg_im.copy()
+        comp.alpha_composite(fw_im)
+        comp.save(out_p)
+        return out_p
+
+    leg = np.asarray(leg_im, dtype=np.float32)
+    fw = np.asarray(fw_im, dtype=np.float32)
+    src = np.asarray(Image.open(src_p).convert("RGBA").resize((cw, ch), Image.Resampling.LANCZOS), dtype=np.float32)
+
+    la = leg[..., 3] / 255.0
+    fa = fw[..., 3] / 255.0
+    ov = (la > 0.15) & (fa > 0.15)
+    if not ov.any():
+        comp = leg_im.copy()
+        comp.alpha_composite(fw_im)
+        comp.save(out_p)
+        return out_p
+
+    fys, _ = np.where(fa > 0.15)
+    fy0, fy1 = int(fys.min()), int(fys.max())
+    collar_cut_y = fy0 + int((fy1 - fy0) * 0.42)
+
+    d_leg = np.mean(np.abs(leg[..., :3] - src[..., :3]), axis=-1)
+    d_fw = np.mean(np.abs(fw[..., :3] - src[..., :3]), axis=-1)
+    yy = np.broadcast_to(np.arange(ch)[:, None], (ch, cw))
+    leg_in_front_raw = ov & (yy <= collar_cut_y) & ((d_leg + 12.0) < d_fw)
+
+    scale_k = max(1.0, cw / 1280.0)
+    k_sz = max(3, int(round(3 * scale_k)) | 1)
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
+    m_u8 = leg_in_front_raw.astype(np.uint8)
+    m_u8 = cv2.morphologyEx(m_u8, cv2.MORPH_OPEN, ker)
+    m_u8 = cv2.morphologyEx(m_u8, cv2.MORPH_CLOSE, ker)
+    w_leg_top = np.clip(gaussian_filter(m_u8.astype(np.float32), sigma=1.2 * scale_k), 0.0, 1.0)
+    w_leg_top = np.where(ov, w_leg_top, 0.0)
+
+    def _over(bot: np.ndarray, top: np.ndarray) -> np.ndarray:
+        ab = bot[..., 3:4] / 255.0
+        at = top[..., 3:4] / 255.0
+        ao = at + ab * (1.0 - at)
+        rgb = np.where(ao > 1e-4, (top[..., :3] * at + bot[..., :3] * ab * (1.0 - at)) / np.maximum(ao, 1e-4), 0.0)
+        res = np.zeros_like(bot)
+        res[..., :3] = rgb
+        res[..., 3:4] = ao * 255.0
+        return res
+
+    fw_over_leg = _over(leg, fw)
+    leg_over_fw = _over(fw, leg)
+    merged = fw_over_leg * (1.0 - w_leg_top[..., None]) + leg_over_fw * w_leg_top[..., None]
+    Image.fromarray(np.clip(np.round(merged), 0, 255).astype(np.uint8), "RGBA").save(out_p)
+    return out_p
+
+
 def _split_neckwear_back_front(
     qwen_dir: Path,
     split_root: Path,
@@ -580,10 +685,15 @@ def _split_neckwear_back_front(
     )
 
 
-def _clean_floating_bg_artifacts(layer_path: Path, qwen_png: Path) -> tuple[Path, int]:
-    """Remove disconnected floating background hallucinations (e.g. SeeThrough Group 1 empty-bg blocks)
-    whose connected components have < 15% overlap with the character's dilated foreground silhouette
-    in qwen.png. Writes a clean sibling PNG without modifying the raw SeeThrough output.
+def _clean_floating_bg_artifacts(
+    layer_path: Path,
+    qwen_png: Path,
+    min_fg_overlap: float = 0.15,
+) -> tuple[Path, int]:
+    """Remove disconnected floating background hallucinations (e.g. SeeThrough empty-bg blocks
+    or hallucinated angel wings drawn into empty background) whose connected components have
+    < min_fg_overlap fraction inside the character's dilated foreground silhouette in qwen.png.
+    Writes a clean sibling PNG without modifying the raw SeeThrough output.
     """
     if not layer_path.is_file() or not qwen_png.is_file():
         return layer_path, 0
@@ -618,7 +728,7 @@ def _clean_floating_bg_artifacts(layer_path: Path, qwen_png: Path) -> tuple[Path
         if cnt == 0:
             continue
         ov = float((comp & fg_dilated).sum()) / cnt
-        if ov < 0.15:
+        if ov < float(min_fg_overlap):
             hw[comp] = 0
             removed_px += cnt
     if removed_px <= 0:
@@ -857,7 +967,18 @@ def build_psd_and_materials(
                     cmd_trim += ["--eyebrow", str(qwen_dir / "eyebrow.png")]
                 if (qwen_dir / "eyewhite.png").is_file():
                     cmd_trim += ["--eyewhite", str(qwen_dir / "eyewhite.png")]
-                _stream_cmd(cmd_trim, log_fn=log_fn)
+                rc_t, out_t = _stream_cmd(cmd_trim, log_fn=log_fn)
+                # Guard: never over-trim forehead if original face.png had ~0 exposed scalp (prevents thin bangs revealing back-hair shadow!)
+                try:
+                    _j0 = out_t.find("{")
+                    if _j0 >= 0:
+                        _tres = json.loads(out_t[_j0:])
+                        if int(_tres.get("exposed_scalp_before_px", 999)) < 120:
+                            trimmed_face_p = None
+                            if log_fn:
+                                log_fn("[AutoAgent] 原生 face.png 无头皮越界 (exposed_scalp_before_px < 120)，自动保留完整额头避免薄刘海透出后发阴影。")
+                except Exception:
+                    pass
         else:
             trimmed_face_p = split_root / "face_trimmed_auto.png"
 
@@ -919,21 +1040,25 @@ def build_psd_and_materials(
             if log_fn:
                 log_fn(f"[AutoAgent] 检测到围巾/领口并入 topwear，已按原生 Marigold 深度拆分为后领缘({tw_back_p.name}) < 脖子 < 前围巾/上衣({tw_front_p.name})。")
 
-    # Footwear vs legwear: shoes/boots ALWAYS belong in front of socks/tights!
-    # For low-cut loafers / boots with visible inner heel rim, split footwear_back < legwear < footwear_front.
-    fw_back_p, fw_front_p = _split_wrap_layer_back_front(
-        qwen_dir / "footwear.png",
-        qwen_dir / "footwear_depth.png",
-        qwen_dir / "legwear.png",
-        qwen_dir / "legwear_depth.png",
-        split_root / "footwear_back_auto.png",
-        split_root / "footwear_front_auto.png",
-        diff_thresh=4.0,
-        min_gap=6.0,
-        blend_ratio=0.42,
-    )
-    if fw_back_p is not None and log_fn:
-        log_fn(f"[AutoAgent] 已按原生 Marigold 深度将鞋子拆分为鞋内后跟({fw_back_p.name}) < 腿袜(legwear) < 鞋面({fw_front_p.name})。")
+    # Unified occlusion-aware legwear + footwear layer: resolve real ankle/shoe-collar occlusion
+    # (rear inner shoe collar behind sock, front shoe tongue/vamp in front of sock) and bake into
+    # ONE seamless ArtMesh so shoes NEVER misalign or detach during 2-Bone IK!
+    leg_src_p = pick_layer("legwear.png")
+    fw_src_p = pick_layer("footwear.png")
+    merged_leg_p = leg_src_p
+    if leg_src_p is not None and fw_src_p is not None and leg_src_p.is_file() and fw_src_p.is_file():
+        merged_leg_p = split_root / ("legwear_with_shoes_3840.png" if hires_active else "legwear_with_shoes_auto.png")
+        _merge_leg_and_footwear_occlusion_aware(
+            leg_src_p,
+            fw_src_p,
+            split_root / "qwen/src_img.png",
+            merged_leg_p,
+            (canvas_w, canvas_h),
+        )
+        if log_fn:
+            log_fn(f"[AutoAgent] 已按鞋口前后遮挡关系将腿袜与鞋子合并为统一无缝图层 ({merged_leg_p.name})，彻底消除脚踝/鞋口错位。")
+    elif merged_leg_p is None and fw_src_p is not None and fw_src_p.is_file():
+        merged_leg_p = fw_src_p
 
     nose_dot_p = _make_dot_nose(
         pick_layer("nose.png"),
@@ -966,16 +1091,33 @@ def build_psd_and_materials(
     if (use_refined_headwear or hires_active) and split_hat_lining and hl_p is not None:
         plan_specs.append(("hat_lining", "HAIR", hl_p, 100))
 
+    qwen_png = project_dir / "raw/generated/base_open" / f"a{attempt:02d}/qwen.png"
+
+    def _clean_optional_acc(filename: str) -> Path | None:
+        lp = pick_layer(filename)
+        if lp is None:
+            return None
+        # Real wings/tails/objects visible in qwen.png sit >= 80% inside the character+prop silhouette;
+        # giant SeeThrough hallucinated wings extending into empty background have < 65% overlap.
+        cleaned_p, rem = _clean_floating_bg_artifacts(lp, qwen_png, min_fg_overlap=0.65)
+        if rem > 0 and log_fn:
+            log_fn(f"[AutoAgent] 已自动清除 {filename} 中的漂浮背景幻觉杂块: {rem}px -> {cleaned_p.name}")
+        return cleaned_p
+
+    wings_p = _clean_optional_acc("wings.png")
+    tail_p = _clean_optional_acc("tail.png")
+    objects_p = _clean_optional_acc("objects.png")
+
+    brow_src_p = pick_layer("eyebrow.png")
+
     topwear_order = 318 if tw_back_p is not None else 280
     neck_order = 310 if (tw_back_p is not None or neck_in_front) else 272
     plan_specs.extend([
-        ("wings", "WINGS", pick_layer("wings.png"), 115),
-        ("tail", "TAIL", pick_layer("tail.png"), 125),
+        ("wings", "WINGS", wings_p, 115),
+        ("tail", "TAIL", tail_p, 125),
         ("hair_back", "HAIR", pick_layer("back hair.png"), 140),
         ("body", "BODY", pick_layer("body.png"), 180),
-        ("footwear_back", "LEG", fw_back_p, 195),
-        ("legwear", "LEG", pick_layer("legwear.png"), 210),
-        ("footwear", "LEG", fw_front_p, 225),
+        ("legwear", "LEG", merged_leg_p, 210),
         ("bottomwear", "SKIRT", pick_layer("bottomwear.png"), 250),
         ("handwear", "ARM", pick_layer("handwear.png"), (topwear_order + 5) if handwear_in_front else 265),
         ("topwear_back", "BODY", tw_back_p, 296),
@@ -989,14 +1131,13 @@ def build_psd_and_materials(
         ("eye_white", "EYE", pick_layer("eyewhite.png"), 440),
         ("iris", "EYE_BALL", iris_src_p, 460),
         ("lash", "EYE", pick_layer("eyelash.png"), 490),
-        ("brow", "BROW", pick_layer("eyebrow.png"), 520),
+        ("brow", "BROW", brow_src_p, 520),
         ("nose", "NOSE", nose_dot_p, 540),
         ("mouth", "MOUTH", pick_layer("mouth.png"), 560),
         ("eyewear", "EYE", pick_layer("eyewear.png"), 590),
         ("hair_front", "HAIR", pick_layer("front hair.png"), 640),
     ])
 
-    qwen_png = project_dir / "raw/generated/base_open" / f"a{attempt:02d}/qwen.png"
     if hires_active:
         hw_p = (pick_layer("hat_front.png") if split_hat_lining else None) or pick_layer("headwear.png")
         if hw_p is not None:
@@ -1018,7 +1159,7 @@ def build_psd_and_materials(
             if rem > 0 and log_fn:
                 log_fn(f"[AutoAgent] 已自动清除头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
             plan_specs.append(("headwear", "HAIR", hw_p, 720))
-    plan_specs.append(("objects", "BODY", pick_layer("objects.png"), 750))
+    plan_specs.append(("objects", "BODY", objects_p, 750))
     # Sort strictly back-to-front by draw_order
     plan_specs.sort(key=lambda item: item[3])
 
@@ -1818,6 +1959,8 @@ def run_cubism_native_rigging(
     log_fn: Callable[[str], None] | None = None,
 ) -> dict:
     """Execute the full Cubism 5.3.04 native rigging chain automatically and export final runtime + preview bundle."""
+    project_dir = Path(project_dir).resolve()
+    materials_path = Path(materials_path).resolve()
     from frozen_docs import verify_frozen_docs
 
     freeze = verify_frozen_docs()
@@ -1900,6 +2043,29 @@ def run_cubism_native_rigging(
         "spec": str(motion_spec),
     })
     bound_face_cmo3 = Path(motion_res["model"]["path"]) if isinstance(motion_res.get("model"), dict) else (rig_dir / "NativeAutoFace_Bound.cmo3")
+
+    # Safety net: Cubism native_body/auto_deformers can emit NaN vertices on empty optional parts
+    # (e.g., missing/zero-vertex eyebrow warps). Sanitize any NaN float-arrays to finite unit coords.
+    try:
+        import cubism_doc_api as cda
+        _bdoc = cda.ModelDocument(bound_face_cmo3)
+        _fixed_nan = 0
+        for _elem in _bdoc.root.iter("float-array"):
+            if _elem.text and ("NaN" in _elem.text or "Infinity" in _elem.text):
+                _cnt = int(_elem.attrib.get("count") or len(_elem.text.split()))
+                # Collapse degenerate NaN warps to a finite neutral center point (0.5, 0.5)
+                # so broken empty-part warps never stretch faint art across the face.
+                _elem.text = " ".join(["0.500000"] * _cnt)
+                _fixed_nan += 1
+        if _fixed_nan > 0:
+            _clean_cmo3 = rig_dir / "NativeAutoFace_Bound_Clean.cmo3"
+            _bdoc.write_new(_clean_cmo3)
+            bound_face_cmo3 = _clean_cmo3
+            if log_fn:
+                log_fn(f"[Rig] 已自动修复 { _fixed_nan } 处空部件 NaN 变形器网格坐标，避免 SDK nonfinite 报错。")
+    except Exception as _exc:
+        if log_fn:
+            log_fn(f"[Rig] NaN 安全扫描跳过: {_exc}")
 
     # Determine actual canvas PPU (supports 1280, 2560, 3840, etc.)
     ppu = int(max(mats.get("canvas") or [1280, 1280]))
