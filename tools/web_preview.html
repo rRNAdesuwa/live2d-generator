@@ -96,9 +96,11 @@ input[type="range"] { flex: 1; accent-color: var(--ok); height: 4px; }
 .dropzone img { max-height: 140px; max-width: 100%; border-radius: 2px; margin-top: 6px; display: block; margin-inline: auto; }
 .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 310px; }
 .img-box { display: flex; flex-direction: column; border-radius: 3px; border: 1px solid var(--border); background: #2b2b2b; overflow: hidden; }
-.img-box-head { padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 11px; color: #c8c8c8; display: flex; justify-content: space-between; align-items: center; background: #2f2f2f; }
-.img-box-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px; min-height: 280px; background: repeating-conic-gradient(#3b3b3b 0 25%, #323232 0 50%) 0/16px 16px; }
-.img-box-body img { max-width: 100%; max-height: 430px; object-fit: contain; border-radius: 2px; }
+.img-box-head { padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 11px; color: #c8c8c8; display: flex; justify-content: space-between; align-items: center; gap: 6px; background: #2f2f2f; }
+.img-box-body { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; padding: 8px; height: 430px; min-height: 280px; overflow: hidden; user-select: none; touch-action: none; background: repeating-conic-gradient(#3b3b3b 0 25%, #323232 0 50%) 0/16px 16px; }
+.img-box-body.zoomable { cursor: grab; }
+.img-box-body.zoomable.dragging { cursor: grabbing; }
+.img-box-body img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 2px; transform-origin: center center; pointer-events: none; will-change: transform; }
 .empty-hint { color: var(--muted); font-size: 11.5px; text-align: center; padding: 18px; }
 .gate-banner { padding: 10px 12px; border-radius: 3px; border: 1px solid rgba(224,169,67,.55); background: #363228; }
 .gate-banner.approved { border-color: rgba(82,196,140,.5); background: #27362e; }
@@ -295,6 +297,7 @@ canvas#view:active { cursor: grabbing; }
             <span id="curProjBadges" style="margin-left:8px;"></span>
           </div>
           <div style="display:flex;gap:8px;">
+            <button id="btnToggleCompare" class="btn" style="display:none;">🖼️ 显示立绘对照</button>
             <button id="btnRunSplit" class="btn" disabled>🚀 启动后台自动拆层质检与绑定</button>
             <button id="btnJumpPreview" class="btn">✨ 前往 Live2D 预览</button>
           </div>
@@ -360,22 +363,38 @@ canvas#view:active { cursor: grabbing; }
           <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;"></div>
         </div>
 
-        <!-- Reference vs Generated Comparison -->
-        <div class="compare-grid">
-          <div class="img-box">
-            <div class="img-box-head"><span>原始参考图 (Reference)</span><span id="refMeta">—</span></div>
-            <div class="img-box-body" id="refBoxBody"><div class="empty-hint">上传参考图后在此显示（自行设计 text2img 模式无需参考图）</div></div>
+        <!-- Reference vs Generated Comparison (auto-hidden once split stage begins) -->
+        <div id="compareSection" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="compare-grid">
+            <div class="img-box">
+              <div class="img-box-head">
+                <span>原始参考图 (Reference)</span>
+                <span style="display:inline-flex;align-items:center;gap:5px;">
+                  <span id="refMeta">—</span>
+                  <span id="refZoomBadge" class="badge" style="padding:1px 5px;font-size:10px;">100%</span>
+                  <button id="btnResetRefZoom" class="btn" style="padding:1px 6px;font-size:10px;" title="双击画面也可重置缩放">重置</button>
+                </span>
+              </div>
+              <div class="img-box-body zoomable" id="refBoxBody" title="滚轮缩放 · 拖动平移 · 双击重置"><div class="empty-hint">上传参考图后在此显示（自行设计 text2img 模式无需参考图）</div></div>
+            </div>
+            <div class="img-box">
+              <div class="img-box-head">
+                <span id="genBoxLabel">生成正面立绘 (Generated)</span>
+                <span style="display:inline-flex;align-items:center;gap:5px;">
+                  <span id="genMeta">—</span>
+                  <span id="genZoomBadge" class="badge" style="padding:1px 5px;font-size:10px;">100%</span>
+                  <button id="btnResetGenZoom" class="btn" style="padding:1px 6px;font-size:10px;" title="双击画面也可重置缩放">重置</button>
+                </span>
+              </div>
+              <div class="img-box-body zoomable" id="genBoxBody" title="滚轮缩放 · 拖动平移 · 双击重置"><div class="empty-hint">点击左侧「创建项目并开始生图」或选择已有项目查看生成图</div></div>
+            </div>
           </div>
-          <div class="img-box">
-            <div class="img-box-head"><span id="genBoxLabel">生成正面立绘 (Generated)</span><span id="genMeta">—</span></div>
-            <div class="img-box-body" id="genBoxBody"><div class="empty-hint">点击左侧「创建项目并开始生图」或选择已有项目查看生成图</div></div>
-          </div>
-        </div>
 
-        <!-- Attempt history strip -->
-        <div>
-          <div class="sec-title"><span>历史尝试版本（点击切换对照）</span></div>
-          <div id="attemptStrip" class="attempt-strip"><div style="color:var(--muted);font-size:12px;">暂无历史出图记录</div></div>
+          <!-- Attempt history strip -->
+          <div>
+            <div class="sec-title"><span>历史尝试版本（点击切换对照 · 画面内支持滚轮放大与拖动）</span></div>
+            <div id="attemptStrip" class="attempt-strip"><div style="color:var(--muted);font-size:12px;">暂无历史出图记录</div></div>
+          </div>
         </div>
 
         <!-- Live Execution Logs -->
@@ -688,11 +707,107 @@ async function refreshProjects(selectName = null) {
 $('#btnRefreshProjects').onclick = () => refreshProjects(studioState.activeProject);
 $('#existingProjectSelect').onchange = e => { if (e.target.value) loadProjectStatus(e.target.value); };
 
+function attachImagePanZoom(boxEl, badgeEl, resetBtn) {
+  const vz = { scale: 1, tx: 0, ty: 0, dragging: false, startX: 0, startY: 0, origTx: 0, origTy: 0 };
+  const apply = () => {
+    const img = boxEl.querySelector('img');
+    if (badgeEl) badgeEl.textContent = Math.round(vz.scale * 100) + '%';
+    if (!img) return;
+    if (vz.scale <= 1.001) { vz.scale = 1; vz.tx = 0; vz.ty = 0; }
+    else {
+      const maxX = boxEl.clientWidth * (vz.scale - 0.5) * 0.65;
+      const maxY = boxEl.clientHeight * (vz.scale - 0.5) * 0.65;
+      vz.tx = clamp(vz.tx, -maxX, maxX);
+      vz.ty = clamp(vz.ty, -maxY, maxY);
+    }
+    img.style.transform = `translate(${vz.tx.toFixed(1)}px, ${vz.ty.toFixed(1)}px) scale(${vz.scale.toFixed(3)})`;
+  };
+  const reset = () => { vz.scale = 1; vz.tx = 0; vz.ty = 0; apply(); };
+
+  boxEl.addEventListener('wheel', e => {
+    const img = boxEl.querySelector('img');
+    if (!img) return;
+    e.preventDefault();
+    const rect = boxEl.getBoundingClientRect();
+    const cx = e.clientX - rect.left - rect.width / 2;
+    const cy = e.clientY - rect.top - rect.height / 2;
+    const prev = vz.scale;
+    const factor = e.deltaY < 0 ? 1.16 : (1 / 1.16);
+    const next = clamp(prev * factor, 1.0, 6.0);
+    if (next <= 1.001) {
+      vz.scale = 1; vz.tx = 0; vz.ty = 0;
+    } else {
+      const ratio = next / prev;
+      vz.tx = cx - (cx - vz.tx) * ratio;
+      vz.ty = cy - (cy - vz.ty) * ratio;
+      vz.scale = next;
+    }
+    apply();
+  }, { passive: false });
+
+  boxEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !boxEl.querySelector('img')) return;
+    vz.dragging = true;
+    vz.startX = e.clientX; vz.startY = e.clientY;
+    vz.origTx = vz.tx; vz.origTy = vz.ty;
+    boxEl.classList.add('dragging');
+    boxEl.setPointerCapture(e.pointerId);
+  });
+  boxEl.addEventListener('pointermove', e => {
+    if (!vz.dragging) return;
+    if (vz.scale <= 1.001) return;
+    vz.tx = vz.origTx + (e.clientX - vz.startX);
+    vz.ty = vz.origTy + (e.clientY - vz.startY);
+    apply();
+  });
+  const endDrag = () => {
+    if (!vz.dragging) return;
+    vz.dragging = false;
+    boxEl.classList.remove('dragging');
+  };
+  boxEl.addEventListener('pointerup', endDrag);
+  boxEl.addEventListener('pointercancel', endDrag);
+  boxEl.addEventListener('dblclick', reset);
+  if (resetBtn) resetBtn.onclick = reset;
+  return { apply, reset };
+}
+
+const refPanZoom = attachImagePanZoom($('#refBoxBody'), $('#refZoomBadge'), $('#btnResetRefZoom'));
+const genPanZoom = attachImagePanZoom($('#genBoxBody'), $('#genZoomBadge'), $('#btnResetGenZoom'));
+
+function setCompareStageHidden(inSplitOrLater) {
+  studioState.inSplitStage = Boolean(inSplitOrLater);
+  const toggleBtn = $('#btnToggleCompare');
+  if (inSplitOrLater) {
+    toggleBtn.style.display = 'inline-flex';
+    if (!studioState.userExpandedCompare) {
+      $('#compareSection').style.display = 'none';
+      $('#studioLog').style.maxHeight = '420px';
+      toggleBtn.textContent = '🖼️ 展开立绘对照';
+    }
+  } else {
+    studioState.userExpandedCompare = false;
+    toggleBtn.style.display = 'none';
+    $('#compareSection').style.display = 'flex';
+    $('#studioLog').style.maxHeight = '165px';
+  }
+}
+
+$('#btnToggleCompare').onclick = () => {
+  const sec = $('#compareSection');
+  const hidden = sec.style.display === 'none';
+  studioState.userExpandedCompare = hidden;
+  sec.style.display = hidden ? 'flex' : 'none';
+  $('#studioLog').style.maxHeight = hidden ? '165px' : '420px';
+  $('#btnToggleCompare').textContent = hidden ? '🙈 隐藏立绘对照' : '🖼️ 展开立绘对照';
+};
+
 function renderAttemptImage(att) {
   if (!att) {
     studioState.selectedAttempt = null;
     $('#genBoxBody').innerHTML = '<div class="empty-hint">尚未生成立绘</div>';
     $('#genBoxBody').dataset.rel = '';
+    genPanZoom.reset();
     $('#genMeta').textContent = '—';
     $('#btnApproveAndSplit').textContent = '✅ 满意，放行并自动完成拆层与绑定';
     $('#btnApproveOnly').textContent = '仅放行暂不运行';
@@ -704,7 +819,8 @@ function renderAttemptImage(att) {
   const genKey = `${att.image_rel}|${att.sha256 || ''}`;
   if ($('#genBoxBody').dataset.rel !== genKey) {
     $('#genBoxBody').dataset.rel = genKey;
-    $('#genBoxBody').innerHTML = `<img src="/ws/${att.image_rel}?v=${encodeURIComponent(att.sha256 || att.dir)}" alt="${att.dir}">`;
+    $('#genBoxBody').innerHTML = `<img src="/ws/${att.image_rel}?v=${encodeURIComponent(att.sha256 || att.dir)}" alt="${att.dir}" draggable="false">`;
+    genPanZoom.apply();
   }
   $('#genBoxLabel').textContent = `生成正面立绘 (${att.dir} · 已选中)`;
   $('#genMeta').textContent = `${att.backend || ''} · ${att.canvas ? att.canvas.join('×') : ''}`;
@@ -720,6 +836,11 @@ async function loadProjectStatus(project) {
   const prevSelected = isSameProject ? studioState.selectedAttempt : null;
   const st = await fetch('/api/studio/project?name=' + encodeURIComponent(project)).then(r => r.json());
   if (!st.exists) return;
+  if (!isSameProject) {
+    studioState.userExpandedCompare = false;
+    refPanZoom.reset();
+    genPanZoom.reset();
+  }
   studioState.activeProject = project;
   $('#curProjTitle').textContent = project;
   const badges = [
@@ -735,12 +856,14 @@ async function loadProjectStatus(project) {
   if (st.reference_rel) {
     if ($('#refBoxBody').dataset.rel !== st.reference_rel) {
       $('#refBoxBody').dataset.rel = st.reference_rel;
-      $('#refBoxBody').innerHTML = `<img src="/ws/${st.reference_rel}" alt="参考图">`;
+      $('#refBoxBody').innerHTML = `<img src="/ws/${st.reference_rel}" alt="参考图" draggable="false">`;
+      refPanZoom.reset();
     }
     $('#refMeta').textContent = st.canvas ? st.canvas.join('×') : '';
   } else {
     $('#refBoxBody').dataset.rel = '';
     $('#refBoxBody').innerHTML = '<div class="empty-hint">本模式无参考图（自行设计 text2img）</div>';
+    refPanZoom.reset();
     $('#refMeta').textContent = 'text2img';
   }
 
@@ -785,6 +908,8 @@ async function loadProjectStatus(project) {
     gate.style.display = 'none';
     $('#btnRunSplit').disabled = true;
   }
+
+  setCompareStageHidden(Boolean(st.split_completed));
 
   // Sync 8-step progress bar from persisted job_state.json or actual project files when no active in-tab pollJob owns it
   if (!studioState.activeJobId) {
@@ -834,6 +959,8 @@ async function syncProjectPipeState(project, st) {
         }
         $('#jobStatusBadge').className = 'badge ' + (js.status === 'completed' ? 'ok' : (js.status === 'failed' ? 'warn' : 'accent'));
         $('#jobStatusBadge').textContent = js.status === 'completed' ? '已完成' : (js.status === 'failed' ? '失败' : '运行中');
+        const jsInSplit = ['split', 'qa', 'psd', 'rig', 'verify'].includes(js.phase || '') || js.kind === 'autopipe';
+        if (jsInSplit && js.status !== 'stopped') setCompareStageHidden(true);
         const ageSec = js.updated_ts ? (Date.now() / 1000 - js.updated_ts) : 9999;
         if (js.status === 'running' && ageSec < 180 && studioState.activeProject === project && !studioState.activeJobId) {
           studioState._diskSyncTimer = setTimeout(() => loadProjectStatus(project).catch(() => {}), 4000);
@@ -949,6 +1076,9 @@ async function pollJob(jobId, project) {
       }).join('');
     }
     if (j.phase && j.phase !== lastPhase) {
+      if (['split', 'qa', 'psd', 'rig', 'verify'].includes(j.phase)) {
+        setCompareStageHidden(true);
+      }
       if (['qwen_qa', 'user_review', 'split', 'qa'].includes(j.phase)) {
         loadProjectStatus(project).catch(() => {});
       }
@@ -1066,6 +1196,7 @@ $('#btnApproveAndSplit').onclick = async () => {
     return;
   }
   appendStudioLog('✅ 已放行，后台 Agent 自动接管拆层质检与绑定：' + res.job_id);
+  setCompareStageHidden(true);
   pollJob(res.job_id, studioState.activeProject);
 };
 
@@ -1141,6 +1272,7 @@ $('#btnRunSplit').onclick = async () => {
     appendStudioLog('拆层启动失败: ' + res.error);
     return;
   }
+  setCompareStageHidden(true);
   pollJob(res.job_id, studioState.activeProject);
 };
 
