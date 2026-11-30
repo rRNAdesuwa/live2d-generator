@@ -539,7 +539,12 @@ def revise_image(runpath, variant='base_open', notes='', *, prefix='', append=''
 
     draft = deepcopy(plan)
     job = draft['jobs'][item_idx]
-    if (old_dir / 'qwen.json').exists() or old_png.is_file():
+    if (
+        (old_dir / 'qwen.json').exists()
+        or old_png.is_file()
+        or (old_dir / 'qwen.png.request.json').exists()
+        or (old_dir / 'prompt.txt').exists()
+    ):
         job['attempt'] += 1
         limit = _max_attempts_limit(draft)
         if limit > 0 and job['attempt'] > limit:

@@ -1012,24 +1012,57 @@ $('#btnApproveAndSplit').onclick = async () => {
 };
 
 $('#btnReviseGen').onclick = async () => {
-  if (!studioState.activeProject) return;
-  const notes = $('#inpReviseNotes').value.trim();
-  if (!notes) { appendStudioLog('请先输入修改意见后再继续修图。'); return; }
-  const res = await fetch('/api/studio/revise', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      project: studioState.activeProject,
-      notes,
-      prefix: $('#inpRevisePrefix').value.trim() || (notes + '，'),
-      compute_backend: $('#selComputeBackend').value,
-    }),
-  }).then(r => r.json());
-  if (!res.ok) { appendStudioLog('修图启动失败: ' + res.error); return; }
-  $('#inpReviseNotes').value = '';
-  $('#inpRevisePrefix').value = '';
-  appendStudioLog('✏️ 已递增版本并开始重新生图：' + res.job_id);
-  pollJob(res.job_id, studioState.activeProject);
+  if (!studioState.activeProject) {
+    $('#autoPipeBar').style.display = 'block';
+    $('#pipeDetailBanner').textContent = '❌ 请先在左侧选择一个已有项目后再继续修图。';
+    return;
+  }
+  const rawNotes = $('#inpReviseNotes').value.trim();
+  const rawPrefix = $('#inpRevisePrefix').value.trim();
+  const notes = rawNotes || rawPrefix;
+  if (!notes) {
+    $('#autoPipeBar').style.display = 'block';
+    $('#pipeDetailBanner').textContent = '⚠️ 请先在下方输入框填写你的修改意见（例如：保留原图半透明长袖、不要发箍、双腿略缩短）再点击继续修图。';
+    $('#inpReviseNotes').focus();
+    appendStudioLog('请先输入修改意见后再继续修图。');
+    return;
+  }
+  if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
+  const btn = $('#btnReviseGen');
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ 正在提交修图…';
+  $('#autoPipeBar').style.display = 'block';
+  $('#pipeDetailBanner').textContent = '⏳ 正在写入你的修改意见并启动新一版生图，请稍候…';
+  try {
+    const res = await fetch('/api/studio/revise', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: studioState.activeProject,
+        notes,
+        prefix: rawPrefix || (notes + '，'),
+        compute_backend: $('#selComputeBackend').value,
+      }),
+    }).then(r => r.json());
+    if (!res.ok) {
+      $('#pipeDetailBanner').textContent = '❌ 修图启动失败：' + (res.error || '未知错误');
+      appendStudioLog('修图启动失败: ' + res.error);
+      return;
+    }
+    $('#inpReviseNotes').value = '';
+    $('#inpRevisePrefix').value = '';
+    appendStudioLog('✏️ 已递增版本并按你的修改意见开始重新生图：' + res.job_id);
+    pollJob(res.job_id, studioState.activeProject);
+  } catch (err) {
+    $('#pipeDetailBanner').textContent = '❌ 请求失败（请检查本地服务是否已启动）：' + err.message;
+    appendStudioLog('修图请求异常: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
 };
+$('#inpReviseNotes').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#btnReviseGen').click(); } };
+$('#inpRevisePrefix').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#btnReviseGen').click(); } };
 
 $('#btnRunSplit').onclick = async () => {
   if (!studioState.activeProject) return;
