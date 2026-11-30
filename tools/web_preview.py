@@ -418,7 +418,7 @@ def start_server(
                         args += ['--require-user-approval']
                     elif payload.get('require_user_approval') is False:
                         args += ['--no-user-approval']
-                    extra_env = {'LIVE2D_HF_BACKEND': 'zerogpu' if payload.get('use_hf_zerogpu') else 'local'}
+                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
                     r1 = runner.run_sync(args, extra_env=extra_env)
                     if not r1['ok']:
                         self._send_json(400, {'ok': False, 'stage': 'new', 'error': r1['stderr'] or r1['stdout']})
@@ -433,7 +433,7 @@ def start_server(
                         if plan_p.is_file():
                             plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
                             ref_img = run_dir / 'raw/config/qwen_reference.png'
-                            cw, ch = plan_d.get('generation_canvas') or [960, 1664]
+                            cw, ch = plan_d.get('generation_canvas') or [1376, 2368]
                             try:
                                 ds_prompt_info = compose_qwen_prompt_with_ds(
                                     ref_image=ref_img if ref_img.is_file() else (Path(payload['input_path']) if payload.get('input_path') else None),
@@ -477,7 +477,7 @@ def start_server(
                         return
                     out = {'ok': True, 'project': project, 'status': get_project_status(project)}
                     if payload.get('auto_pipeline', True):
-                        extra_env = {'LIVE2D_HF_BACKEND': 'zerogpu' if payload.get('use_hf_zerogpu') else 'local'}
+                        extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
                         job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                         out['job_id'] = job['job_id']
                     self._send_json(200, out)
@@ -517,7 +517,7 @@ def start_server(
                                 ref_img = run_p / 'raw/config/qwen_reference.png'
                                 cur_att = int(plan_d['jobs'][0].get('attempt', 2))
                                 prev_img = run_p / 'raw/generated/base_open' / f'a{max(1, cur_att - 1):02d}/qwen.png'
-                                cw, ch = plan_d.get('generation_canvas') or [960, 1664]
+                                cw, ch = plan_d.get('generation_canvas') or [1376, 2368]
                                 try:
                                     ds_prompt_info = compose_qwen_prompt_with_ds(
                                         ref_image=ref_img if ref_img.is_file() else None,
@@ -532,7 +532,7 @@ def start_server(
                                         (run_p / 'raw/config/base_open_prompt.txt').write_text(ds_prompt_info['prompt'], encoding='utf-8')
                                 except Exception as exc:
                                     ds_prompt_info = {'ok': False, 'error': str(exc)}
-                    extra_env = {'LIVE2D_HF_BACKEND': 'zerogpu' if payload.get('use_hf_zerogpu') else 'local'}
+                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
                     job = runner.start_async('generate', project, [['generate', '--run', run_dir, '--stage', 'base']], extra_env=extra_env)
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id'], 'revise_stdout': r1['stdout'], 'ds_prompt': ds_prompt_info})
                 except Exception as exc:
@@ -542,7 +542,7 @@ def start_server(
             if url == '/api/studio/split':
                 try:
                     project = payload['project']
-                    extra_env = {'LIVE2D_HF_BACKEND': 'zerogpu' if payload.get('use_hf_zerogpu') else 'local'}
+                    extra_env = {'LIVE2D_HF_BACKEND': 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'}
                     job = runner.start_autonomous_pipeline(project, extra_env=extra_env)
                     self._send_json(200, {'ok': True, 'project': project, 'job_id': job['job_id']})
                 except Exception as exc:

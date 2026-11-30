@@ -93,10 +93,13 @@ def base(project):
     (d / 'prompt.txt').write_text(item['prompt'], encoding='utf-8')
     space_url = hf('qwen')
     started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-    run_hf([sys.executable, '-B', str(ROOT / 'tools/hf_zerogpu.py'), 'generate',
-            '--reference', str(reference), '--prompt-file', str(d / 'prompt.txt'),
-            '--steps', str(plan['qwen_steps']), '--seed', str(seed), '--output', str(d / 'qwen.png')],
-           d / 'generate.log')
+    from hf_l40s_manager import QWEN_SPACE_ID, hf_l40s_session
+    keep_warm = os.environ.get('LIVE2D_HF_KEEP_WARM', '').strip().lower() in ('1', 'true', 'yes')
+    with hf_l40s_session(QWEN_SPACE_ID, auto_pause=not keep_warm, log_fn=lambda m: print(m, flush=True)):
+        run_hf([sys.executable, '-B', str(ROOT / 'tools/hf_zerogpu.py'), 'generate',
+                '--reference', str(reference), '--prompt-file', str(d / 'prompt.txt'),
+                '--steps', str(plan['qwen_steps']), '--seed', str(seed), '--output', str(d / 'qwen.png')],
+               d / 'generate.log')
     receipt_path = d / 'qwen.png.receipt.json'
     if not (d / 'qwen.png').is_file() or not receipt_path.is_file():
         raise SystemExit(item['id'] + ': HF generation left no verified output')
@@ -166,11 +169,14 @@ def split(project, retry=False):
         archive = dest.parent / (dest.name + '.hf-native.zip')
         space_url = hf('seethrough')
         started = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        run_hf([sys.executable, '-B', str(ROOT / 'tools/hf_zerogpu.py'), 'split',
-                '--input', str(d / 'qwen.png'), '--resolution', str(plan['st_resolution']),
-                '--steps', str(plan['st_steps']), '--seed', str(plan['seed']),
-                '--output', str(archive)] + (['--retry'] if retry else []),
-               d / 'split.log')
+        from hf_l40s_manager import SEETHROUGH_SPACE_ID, hf_l40s_session
+        keep_warm = os.environ.get('LIVE2D_HF_KEEP_WARM', '').strip().lower() in ('1', 'true', 'yes')
+        with hf_l40s_session(SEETHROUGH_SPACE_ID, auto_pause=not keep_warm, log_fn=lambda m: print(m, flush=True)):
+            run_hf([sys.executable, '-B', str(ROOT / 'tools/hf_zerogpu.py'), 'split',
+                    '--input', str(d / 'qwen.png'), '--resolution', str(plan['st_resolution']),
+                    '--steps', str(plan['st_steps']), '--seed', str(plan['seed']),
+                    '--output', str(archive)] + (['--retry'] if retry else []),
+                   d / 'split.log')
         receipt = read(archive.with_name(archive.name + '.receipt.json'))
         validate_st(plan, receipt, sha(d / 'qwen.png'))
         if receipt.get('weight_revisions') != ST_REVISIONS:

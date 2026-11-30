@@ -81,7 +81,7 @@ def get_env_status() -> dict:
             hf_cached = bool(get_token())
         except Exception:
             hf_cached = False
-    hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'local'
+    hf_backend = os.environ.get('LIVE2D_HF_BACKEND') or file_vals.get('LIVE2D_HF_BACKEND') or 'hf_l40s'
     return {
         'env_file_exists': ENV_FILE.is_file(),
         'agent_api_base': api_base,
@@ -337,17 +337,19 @@ def _inspect_and_autofix_split(run: Path, attempt: int, log_fn) -> dict:
 
 
 AGENT_SYSTEM_PROMPT = (
-    "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为可播放的 Live2D 模型。\n"
+    "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为最高画质（Ultra-4K 3840×3840）可播放的 Live2D 模型。\n"
     "请严格按以下闭环依次调用工具，禁止凭空编造结果：\n"
-    "1. 调用 run_seethrough_split 完成原生分层（如已拆层则直接检查）。\n"
-    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界与头饰/帽/耳罩裁切情况。\n"
-    "3. 依据实测数据自主决策修复：\n"
-    "   - 若 scalp_check.recommend_trim 为 true（露头皮 >= 80px），调用 run_fix_face_scalp 修剪越界头皮；\n"
-    "   - 若角色有明显帽子/耳罩/大头饰且 headwear 像素过少（< 1200px）或疑似被默认头框裁切，可调用 run_refine_head_hat 补拆头饰；\n"
+    "1. 调用 run_seethrough_split 完成原生分层（默认走 HF 专享 L40S GPU，严禁 ZeroGPU；如已拆层则直接检查）。\n"
+    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界与头饰/帽/耳罩裁切情况，并目视检查返回的 6 格拆层对照图。\n"
+    "3. 依据实测数据自主决策升级与修复：\n"
+    "   - 【默认必跑最高画质升级】调用 upgrade_split_to_ultra4k 执行方案 1（保留原生 1280×1280 Group 1 raw_head + 纯 CPU RealESRGAN Voronoi RGB / 平滑 Lanczos Alpha 升级至 3840×3840，并在 /refine_head 完成后立即暂停 HF L40S 停止计费）：\n"
+    "     * 若角色有明显帽子/猫耳帽/耳罩/大头饰且默认 headwear 缺失或被裁切，同时传入 suggested_head_crop_xyxy 与简洁英文 headwear_prompt（以 headwear, 开头）；\n"
+    "     * 若默认 headwear 已完整或角色无帽，传入 headwear_prompt=\"\"（空字符串，严禁瞎编头饰词防幻觉）以无损获取 1280×1280 raw_head。\n"
+    "   - 若 scalp_check.recommend_trim 为 true（露头皮 >= 80px），在 build_psd_and_materials 中将 use_trimmed_face 设为 true（自动在 3840×3840 同步修剪越界头皮）。\n"
     "   - 若核心必选层（face/eyewhite/irides/eyelash/mouth/front hair/back hair）严重缺失，停止并说明返工原因。\n"
-    "4. 调用 build_psd_and_materials 封装验证 PSD 并生成 auto_materials.json。\n"
-    "5. 调用 run_cubism_native_rigging 执行 Cubism 5.3.04 原生全身/面部转向 + 前后发紧密包围盒 + 无残线眨眼 + v9 圆润嘴部 + 身体 X/Y/Z 与呼吸 + 头发/衣摆原生物理(.physics3.json) + 导出运行包。\n"
-    "6. 调用 verify_runtime_sdk 在官方 Cubism WebGL2 SDK 中实播校验（nonfinite==0, flipped==0, load_errors==[]），并仔细目视检查返回的 9 格实拍图：先核对左侧 full_body_neutral 全身图是否双臂、双手、上衣、裙子、袜子、靴子全部完整无缺失，且背景四周无任何漂浮色块/杂块/幻觉块（若缺失肢体或背景存在漂浮杂块严禁放行！），再核对右侧 8 组头部近景（左右/上下转头、无残线闭眼、v9 笑口、Z 轴倾斜、额顶无露头皮、头饰跟随）。\n"
+    "4. 调用 build_psd_and_materials 封装验证 Ultra-4K PSD（含原生 Marigold 围巾前后拆分与肤色匹配单点鼻）并生成 auto_materials.json。\n"
+    "5. 调用 run_cubism_native_rigging 执行 Cubism 5.3.04 原生全身/面部转向 + 2-Bone 腿部 IK 与锁地鞋底 + 前后发紧密包围盒 + 无残线眨眼 + v9 圆润嘴部 + 3 节点稳态欠阻尼多摆头发/衣摆原生物理(.physics3.json) + 无损 4096×4096 多页图集导出。\n"
+    "6. 调用 verify_runtime_sdk 在官方 Cubism WebGL2 SDK 中实播校验（nonfinite==0, flipped==0, load_errors==[]），并仔细目视检查返回的 9 格实拍图：先核对左侧 full_body_neutral 全身图是否双臂、双手（严格清点左右各 5 根自然手指！）、上衣、围巾与脖子（围巾后缘在颈后、脖子在中间、围巾前折在颈前）、裙子、袜子、脚与鞋子（鞋面必须完整覆盖脚背/袜口，双鞋齐平对称，绝不能把脚/袜画在鞋面上方！）全部完整无缺失，且背景四周无任何漂浮色块/杂块/幻觉块；再核对右侧 8 组头部近景（左右/上下转头、无残线闭眼、v9 笑口、Z 轴倾斜、围巾颈部过渡、额顶无露头皮、头饰跟随）。\n"
     "7. 仅当数值与视觉实拍均通过后，调用 finish_and_load_preview 将最终 .model3.json 自动载入网页预览并汇报精简验收结论。"
 )
 
@@ -356,7 +358,7 @@ AGENT_TOOLS = [
         'type': 'function',
         'function': {
             'name': 'run_seethrough_split',
-            'description': '对当前项目已通过的立绘执行 SeeThrough 原生拆层（自动按当前 HF ZeroGPU 或本机后端执行）。',
+            'description': '对当前项目已通过的立绘执行 SeeThrough 原生拆层（默认走 HF 专享 L40S GPU，严禁 ZeroGPU）。',
             'parameters': {'type': 'object', 'properties': {}, 'required': []},
         },
     },
@@ -399,6 +401,32 @@ AGENT_TOOLS = [
                     },
                 },
                 'required': ['crop_xyxy', 'headwear_prompt'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'upgrade_split_to_ultra4k',
+            'description': '【默认最高画质步骤】方案1 Ultra-4K (3840×3840) 升级：先在 HF L40S 获取未缩水原生 1280×1280 raw_head（兼顾大头饰/帽子补拆），立即暂停 L40S，再纯 CPU 执行 RealESRGAN Voronoi RGB + 平滑 Lanczos Alpha 升至 3840×3840。',
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'crop_xyxy': {
+                        'type': 'array',
+                        'items': {'type': 'integer'},
+                        'description': '原图 qwen.png 上的头框 [x0, y0, x1, y1]，默认可用 inspect_split_layers 的 suggested_head_crop_xyxy',
+                    },
+                    'headwear_prompt': {
+                        'type': 'string',
+                        'description': '仅当帽子/大头饰被裁切或缺失时填写以 headwear, 开头的英文描述；若无帽或默认 headwear 已完整请传空字符串 ""',
+                    },
+                    'split_lining': {
+                        'type': 'boolean',
+                        'description': '宽檐帽/深帽需要按深度拆分为前帽面与后帽衬时设为 true，否则 false',
+                    },
+                },
+                'required': [],
             },
         },
     },
@@ -497,7 +525,7 @@ def _get_agent_credentials() -> tuple[str, str, str]:
 
 def compose_qwen_prompt_with_ds(
     ref_image: Path | None,
-    canvas: tuple[int, int] = (960, 1664),
+    canvas: tuple[int, int] = (1376, 2368),
     user_notes: str = '',
     revision_notes: str = '',
     prev_image: Path | None = None,
@@ -514,14 +542,17 @@ def compose_qwen_prompt_with_ds(
         "你是 Live2D 立绘提示词专家。请仔细观察用户上传的角色参考图，为 Qwen 图像编辑模型编写一段可直接提交的中文提示词，"
         "把角色重绘为适合 Live2D 拆层与绑定的标准正交正面全身立绘。\n"
         "硬性规则（必须遵守）：\n"
-        "1. 【最高优先级 · 放在提示词最开头】强制校正参考图的歪头、侧脸或俯拍/仰拍角度："
-        "明确写明“彻底取消参考图的歪头与俯拍视角，将头部与颈部完全扶正为 0 度绝对水平正视——头颈笔直竖立，"
-        "左右双眼瞳孔中心严格处于同一条水平线上（绝对等高，严禁任何向左或向右歪头），鼻尖、嘴心与下巴严格对齐同一条竖直中线，双肩绝对等高”。\n"
-        "2. 只描述参考图中角色**实际存在**的发型、发色挑染、瞳色、头饰、服装、袜子（如深灰中筒袜/长筒袜/短袜）、鞋靴与配色；"
+        "1. 【最高优先级 · 放在提示词最开头】强制校正参考图的歪头、侧脸、坐姿或俯拍/仰拍角度："
+        "明确写明“彻底取消参考图的歪头、坐姿与俯拍视角，将角色改为笔直站立、头部与颈部完全扶正为 0 度绝对水平正视——头颈笔直竖立，"
+        "左右双眼瞳孔中心严格处于同一条水平线上（绝对等高，严禁任何向左或向右歪头），鼻尖、嘴心与下巴严格对齐同一条竖直中线，双肩绝对等高”；"
+        "如果参考图是坐姿、斜倚或双手捧着饮料罐/物品，必须明确写明移除座椅长椅与手中物品，自然完整补全正面站立的裙摆、双腿袜子与双鞋。\n"
+        "2. 忠实且精准地描述参考图中角色**实际存在**的发型（如双马尾、丝带蝴蝶结）、发色、瞳色、泪痣、帽子/猫耳帽/发饰、围巾（如猫爪围巾）、外套/上衣、裙子、袜子与鞋靴配色；"
+        "如果角色**戴了帽子/猫耳针织帽/贝雷帽/头饰**，必须明确写明完整保留原帽型、猫耳轮廓与佩戴比例，严禁擅自去帽；"
         "如果角色**没有戴帽子**，严禁在提示词中出现任何“帽子/帽檐/帽顶/贝雷帽”字眼（反而要明确写“不戴帽子、保留原头顶发型与原有发饰”）；"
         "如果角色没有翅膀或尾巴，也严禁提及翅膀/尾巴。\n"
-        "3. 【自然柔和的五指双手】双臂自然垂落成低位 A 字站姿（微离躯干，空手不遮挡衣服），"
-        "两只手掌与五指完整清晰地伸出袖口之外，**手指自然微拢放松、手掌柔和饱满、每只手清晰画出正常比例的 5 根手指（绝不夸张岔开成细长爪状，绝不少指、多指、变形或被长袖吞没）**。\n"
+        "3. 【自然柔和的五指双手（严禁把围巾末端画成手套）】双臂自然垂落成低位 A 字站姿（微离躯干，空手不遮挡衣服），"
+        "如果参考图中角色双手是裸露皮肤（注意区分垂在身侧的猫爪围巾末端与双手！），就画干净自然的裸露双手，严禁把围巾末端误画成连指猫爪手套盖住手掌；"
+        "两只手掌与五指完整清晰地伸出袖口之外，**每只手严格画出自然完整的 5 根手指（大拇指+4根手指，左右各 5 指！绝不画成 4 指、6 指、融合圆团、夸张细长爪状或被长袖吞没）**。\n"
         "4. 严格保持参考图原本的二次元少女头身比与腿长比例（约 5～5.5 头身，上下身与小腿比例自然娇小协调），"
         "**严禁将腿部拉长成超模/九头身细长腿比例**；同时忠实保留原图的袜子长度、裙长与鞋靴款式。\n"
         "5. 水平正交正平视全身站立：双眼最大睁开直视镜头，嘴自然闭合，双腿并排直立留自然腿缝，两鞋平齐正朝镜头，头顶到鞋底完整入画。\n"
@@ -626,42 +657,48 @@ def _build_qwen_qa_zoom_sheet(gen_image: Path) -> Path:
         f_draw.line([(0, gy), (383, gy)], fill=(0, 195, 220), width=1)
     f_draw.line([(192, 0), (192, 383)], fill=(230, 50, 50), width=1)
 
-    # 2 & 3. Viewer-left and viewer-right hand crops: find outermost foreground tips in y in [0.36..0.66] of char_h
-    band_y0 = max(0, y0 + int(char_h * 0.36))
+    # 2 & 3. Viewer-left and viewer-right hand crops: focus on y in [0.42..0.68] and shift center slightly down
+    # so wide coat cuffs never push the hanging 5 fingertips below the crop frame!
+    band_y0 = max(0, y0 + int(char_h * 0.42))
     band_y1 = min(h, y0 + int(char_h * 0.68))
     band_fg = fg[band_y0:band_y1, :]
-    hand_side = max(140, int(char_h * 0.145))
+    hand_side = max(160, int(char_h * 0.16))
 
     def _hand_crop(is_left: bool) -> Image.Image:
         sub = band_fg[:, :cx] if is_left else band_fg[:, cx:]
         hy, hx = np.where(sub)
         if hx.size < 20:
             hx_c = x0 + int((cx - x0) * 0.25) if is_left else x1 - int((x1 - cx) * 0.25)
-            hy_c = y0 + int(char_h * 0.54)
+            hy_c = y0 + int(char_h * 0.56)
         else:
             if is_left:
-                # Focus on outermost 8% x pixels (fingertips / hand outer edge)
-                thresh_x = np.percentile(hx, 6)
-                tip_mask = hx <= thresh_x + 12
-                hx_c = int(np.median(hx[tip_mask])) + 18
-                hy_c = band_y0 + int(np.median(hy[tip_mask])) - 6
+                thresh_x = np.percentile(hx, 5)
+                tip_mask = hx <= thresh_x + 16
+                hx_c = int(np.median(hx[tip_mask])) + int(hand_side * 0.12)
+                hy_c = band_y0 + int(np.percentile(hy[tip_mask], 70)) + int(hand_side * 0.08)
             else:
-                thresh_x = np.percentile(hx, 94)
-                tip_mask = hx >= thresh_x - 12
-                hx_c = cx + int(np.median(hx[tip_mask])) - 18
-                hy_c = band_y0 + int(np.median(hy[tip_mask])) - 6
+                thresh_x = np.percentile(hx, 95)
+                tip_mask = hx >= thresh_x - 16
+                hx_c = cx + int(np.median(hx[tip_mask])) - int(hand_side * 0.12)
+                hy_c = band_y0 + int(np.percentile(hy[tip_mask], 70)) + int(hand_side * 0.08)
         return _safe_square_crop(hx_c, hy_c, hand_side).resize((384, 384), Image.Resampling.LANCZOS)
 
     left_hand = _hand_crop(True)
     right_hand = _hand_crop(False)
 
+    # 4. Feet & Shoes zoom (bottom ~22% of character) to verify shoe symmetry, level soles & ankle transitions
+    feet_side = max(180, int(char_h * 0.22))
+    feet_cy = y1 - int(feet_side * 0.44)
+    feet_crop = _safe_square_crop(cx, feet_cy, feet_side).resize((384, 384), Image.Resampling.LANCZOS)
+
     hdr = 28
-    sheet = Image.new('RGB', (384 * 3, 384 + hdr), (18, 20, 26))
+    sheet = Image.new('RGB', (384 * 4, 384 + hdr), (18, 20, 26))
     draw = ImageDraw.Draw(sheet)
     panels = [
-        ('FACE_ZOOM (cyan=0deg level, red=center)', face_crop),
-        ('VIEWER_LEFT_HAND_ZOOM (check 5 fingers)', left_hand),
-        ('VIEWER_RIGHT_HAND_ZOOM (check 5 fingers)', right_hand),
+        ('1. FACE_ZOOM (cyan=0deg, red=center)', face_crop),
+        ('2. LEFT_HAND_ZOOM (count 5 fingers!)', left_hand),
+        ('3. RIGHT_HAND_ZOOM (count 5 fingers!)', right_hand),
+        ('4. FEET_SHOES_ZOOM (soles & symmetry)', feet_crop),
     ]
     for idx, (label, pim) in enumerate(panels):
         px = idx * 384
@@ -677,7 +714,7 @@ def review_qwen_image_with_ds(
     ref_image: Path | None,
     gen_image: Path,
     current_prompt: str = '',
-    canvas: tuple[int, int] = (960, 1664),
+    canvas: tuple[int, int] = (1376, 2368),
 ) -> dict:
     """Have multimodal DeepSeek (deepseek-flash) visually compare the generated qwen.png AND its
     high-res face horizontal-grid + 4x left/right hand zoom sheet against the reference image BEFORE
@@ -697,32 +734,37 @@ def review_qwen_image_with_ds(
         "你是极其严谨的 Live2D 原画质检总监。你会同时看到：\n"
         "- 【图1】用户上传的原始角色参考图\n"
         "- 【图2】本次 Qwen 生成的正面全身立绘候选图\n"
-        "- 【图3】图2 的 3 格高清特写（左格：带青色 0° 水平参考线与红色垂直中线的面部放大图；中格：画面左手 4x 特写；右格：画面右手 4x 特写）\n\n"
-        "必须逐项严查以下 6 条硬标准（任意一条不通过则 passed 必须为 false）：\n"
-        "1. head_level（看图3左格的青色水平网格线！）：左右两只眼睛的瞳孔中心必须基本落在**同一条青色水平线上**（倾斜 ≤ 3°），"
+        "- 【图3】图2 的 4 格高清特写（格1：带青色 0° 水平参考线与红色垂直中线的面部放大图；格2：画面左手 4x 特写；格3：画面右手 4x 特写；格4：双脚与双鞋特写）\n\n"
+        "必须逐项严查以下 7 条硬标准（任意一条不通过则 passed 必须为 false）：\n"
+        "1. head_level（看图3格1的青色水平网格线！）：左右两只眼睛的瞳孔中心必须基本落在**同一条青色水平线上**（倾斜 ≤ 3°），"
         "头颈笔直不歪斜、下巴大致落在红色中线附近。如果明显一高一低（沿用了原图的歪头，两眼高低差达到或超过半个网格/眼高的一半），"
         "一律判 head_level=false, pose_frontal=false, passed=false！绝不能因为觉得可爱就放过歪头！\n"
-        "2. hands_visible（看图3中格与右格的左右手 4x 放大特写！）：逐根数手指！两只手必须完整伸出袖口外，"
-        "且每只手都必须有自然完整的 **5 根比例正常的手指**（手掌自然、手指柔顺微拢）。如果任意一只手出现：缺手/藏袖、只有 4 根手指、6 根多指、"
-        "手指细长僵硬岔开像鸡爪/蜘蛛爪、断指、融合糊成一团，一律判 hands_visible=false, passed=false！\n"
-        "3. proportions_ok：对照图1的二次元头身比与腿长！只要在 5～6.2 头身自然协调范围内即判 true；"
+        "2. hands_visible（看图3格2与格3的左右手 4x 放大特写！）：必须**逐根数清楚每一只手的手指数量**！两只手必须完整伸出袖口外，"
+        "且**左手恰好 5 根手指、右手恰好 5 根手指**（大拇指+4指，比例自然柔和微拢）。凡出现缺手/藏袖、只有 4 根手指、6 根多指、"
+        "手指细长僵硬岔开像鸡爪/蜘蛛爪、断指、融合糊成圆团，一律判 hands_visible=false, passed=false！同时注意区分围巾末端的装饰与手套，参考图裸手时不得强行套手套。\n"
+        "3. feet_shoes_ok（看图3格4的双脚与双鞋特写！）：双脚与双鞋必须完整入画、鞋型左右对称匹配原图（靴子/乐福鞋/皮鞋不畸形不漏底）、"
+        "两只鞋鞋底齐平于同一水平地面、双脚脚踝与袜口过渡自然无断脚或严重内八/外八畸变；否则判 feet_shoes_ok=false, passed=false！\n"
+        "4. proportions_ok：对照图1的二次元头身比与腿长！只要在 5～6.2 头身自然协调范围内即判 true；"
         "仅当双腿明显异常拉长（>=6.5 头身大长腿超模化、上下身失调）才判 proportions_ok=false, passed=false。\n"
-        "4. pose_frontal：必须是正交正面平视全身站姿（头颈笔直、双肩等高、双眼全睁直视镜头、嘴自然闭合、双臂低位A字自然垂于两侧、"
+        "5. pose_frontal：必须是正交正面平视全身站姿（头颈笔直、双肩等高、双眼全睁直视镜头、嘴自然闭合、双臂低位A字自然垂于两侧、"
         "双腿并排直立留自然腿缝、两鞋平齐正朝镜头、头顶到鞋底完整无裁切）。\n"
-        "5. outfit_faithful：发型、发色、头饰（若图1没戴帽子，图2凭空多出帽子必须判 false！）、围巾/领结/外套版型/裙子、"
-        "袜子（如图1穿深色中筒袜但图2漏画光腿必须判 false！）与鞋靴须忠实还原，且遮挡身体的手持包/画板/杂物须已清除（允许正常光照下的轻微色阶微差）。\n"
-        "6. no_artifacts：背景干净纯近白浅灰，无多余肢体、无双嘴/怪脸、无明显裁切或脏块。\n\n"
+        "6. outfit_faithful：发型、发色、头饰（若图1没戴帽子，图2凭空多出帽子必须判 false；若图1戴帽则必须保留原帽！）、围巾/领结/外套版型/裙子、"
+        "袜子（如图1穿袜但图2漏画光腿必须判 false！）与鞋靴须忠实还原，且遮挡身体的座椅/饮料罐/手持包/杂物须已清除。\n"
+        "7. no_artifacts：背景干净纯近白浅灰，无多余肢体、无双嘴/怪脸、无明显裁切或脏块。\n\n"
         "请只输出一个合法 JSON 对象（不要用 Markdown 代码块包裹，不要输出额外解释），字段严格如下：\n"
         "{\n"
         '  "passed": true或false,\n'
         '  "head_level": true或false,\n'
         '  "hands_visible": true或false,\n'
+        '  "left_hand_fingers": 整数(画面左手实测手指数),\n'
+        '  "right_hand_fingers": 整数(画面右手实测手指数),\n'
+        '  "feet_shoes_ok": true或false,\n'
         '  "proportions_ok": true或false,\n'
         '  "pose_frontal": true或false,\n'
         '  "outfit_faithful": true或false,\n'
         '  "no_artifacts": true或false,\n'
-        '  "issues": ["若不通过，逐条写明具体缺陷（例如：歪头方向与幅度、左/右手几根指如何畸形）；通过则为空数组"],\n'
-        f'  "revised_prompt": "若 passed 为 false，给出可直接提交给 Qwen 的完整修订版中文提示词（把最关键的校正硬要求放在最开头，例如明确扶正头部消除歪头让双瞳严格水平、明确画好自然微拢的5根手指不要岔开成爪状，末尾保留输出宽{w}高{h}像素（{w}x{h}）的完整正面全身立绘，严禁引入图1不存在的帽子）；若 passed 为 true 则为空字符串"\n'
+        '  "issues": ["若不通过，逐条写明具体缺陷（例如：左手实测4指/右手实测4指、鞋底不平或鞋型畸形等）；通过则为空数组"],\n'
+        f'  "revised_prompt": "若 passed 为 false，给出可直接提交给 Qwen 的完整修订版中文提示词（把最关键的校正硬要求放在最开头，例如明确扶正头部消除歪头让双瞳严格水平、明确画好左右各5根自然微拢手指、双鞋对称平齐落地，末尾保留输出宽{w}高{h}像素（{w}x{h}）的完整正面全身立绘）；若 passed 为 true 则为空字符串"\n'
         "}"
     )
 
@@ -751,9 +793,12 @@ def review_qwen_image_with_ds(
     if not parsed or 'passed' not in parsed:
         return {'ok': False, 'error': f'DeepSeek visual review returned invalid JSON: {(msg.get("content") or "")[:300]}'}
 
-    # Enforce logical consistency: if any of the 6 core booleans is explicitly False, passed must be False.
-    core_flags = ['head_level', 'hands_visible', 'proportions_ok', 'pose_frontal', 'outfit_faithful', 'no_artifacts']
-    all_core_ok = all(parsed.get(k, True) is not False for k in core_flags)
+    # Enforce logical consistency: if any of the 7 core booleans is explicitly False, or finger count != 5, passed must be False.
+    core_flags = ['head_level', 'hands_visible', 'feet_shoes_ok', 'proportions_ok', 'pose_frontal', 'outfit_faithful', 'no_artifacts']
+    lf = parsed.get('left_hand_fingers')
+    rf = parsed.get('right_hand_fingers')
+    fingers_ok = (lf in (None, 5)) and (rf in (None, 5))
+    all_core_ok = all(parsed.get(k, True) is not False for k in core_flags) and fingers_ok
     passed = bool(parsed.get('passed')) and all_core_ok
     issues = [str(x).strip() for x in (parsed.get('issues') or []) if str(x).strip()]
     revised_prompt = (parsed.get('revised_prompt') or '').strip()
@@ -957,7 +1002,11 @@ class JobRunner:
             env = os.environ.copy()
             if extra_env:
                 env.update({k: str(v) for k, v in extra_env.items() if v is not None})
+            hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'hf_l40s').strip().lower()
+            use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
             try:
+                if kind == 'generate' and use_hf:
+                    env['LIVE2D_HF_KEEP_WARM'] = '1'
                 for cmd in commands:
                     rec['logs'].append('$ psd_workflow.py ' + ' '.join(cmd))
                     rc = self._run_subprocess_streaming(
@@ -968,11 +1017,16 @@ class JobRunner:
                         rec['error'] = rec['logs'][-1] if rec['logs'] else f'exit code {rc}'
                         return
                 if kind == 'generate':
-                    self._run_qwen_visual_qa_gate(project, rec, env, allow_auto_revise=auto_chain_pipeline)
+                    try:
+                        self._run_qwen_visual_qa_gate(project, rec, env, allow_auto_revise=auto_chain_pipeline)
+                    finally:
+                        if use_hf:
+                            from hf_l40s_manager import QWEN_SPACE_ID, pause_space_now
+                            pause_space_now(QWEN_SPACE_ID, log_fn=lambda m: rec['logs'].append(m))
                 if auto_chain_pipeline:
                     st = get_project_status(project)
                     if not st.get('waiting_user_approval'):
-                        rec['logs'].append('[AutoAgent] 正面立绘已通过视觉质检，自动移交内置 DeepSeek Agent 接管拆层、质检与完整绑定…')
+                        rec['logs'].append('[AutoAgent] 正面立绘已通过视觉质检，自动移交内置 DeepSeek Agent 接管拆层、Ultra-4K 升级与完整绑定…')
                         self._run_deepseek_autonomous_pipeline(project, rec, env)
                         return
                 rec['status'] = 'completed'
@@ -981,6 +1035,12 @@ class JobRunner:
                 rec['error'] = str(exc)
                 rec['logs'].append(f'ERROR: {exc}')
             finally:
+                if kind == 'generate' and use_hf:
+                    try:
+                        from hf_l40s_manager import QWEN_SPACE_ID, pause_space_now
+                        pause_space_now(QWEN_SPACE_ID, log_fn=lambda m: rec['logs'].append(m))
+                    except Exception:
+                        pass
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1155,214 +1215,249 @@ class JobRunner:
 
         st = get_project_status(project)
         attempt = int(st.get('current_attempt', 1))
-        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
-        use_hf = hf_mode in ('zerogpu', 'gradio', 'hf', 'hf-space')
-        log(f'[DeepSeek Agent] 启动全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, hf_remote={use_hf})')
+        hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'hf_l40s').strip().lower()
+        use_hf = hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
+        log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={"HF-L40S" if use_hf else "local"})')
 
         messages: list[dict] = [
             {'role': 'system', 'content': AGENT_SYSTEM_PROMPT},
             {
                 'role': 'user',
                 'content': (
-                    f"项目名称：{project}，当前立绘版本：a{attempt:02d}，后端：{'HF ZeroGPU' if use_hf else '本机 GPU'}，"
+                    f"项目名称：{project}，当前立绘版本：a{attempt:02d}，后端：{'HF 专享 L40S GPU（严禁 ZeroGPU）' if use_hf else '本机 GPU'}，"
                     f"是否已拆层：{bool(st.get('split_completed'))}。\n"
-                    f"请自主调用工具完成拆层、质检与修复（露头皮/头饰补拆）、封装 PSD、Cubism 原生完整绑定、官方 SDK 校验并载入预览。"
+                    f"请自主调用工具完成拆层、质检与方案1 Ultra-4K (3840×3840) 升级、封装 PSD、Cubism 原生完整绑定（含 2-Bone IK 腿部与 3 节点头发阻尼物理）、官方 SDK 校验并载入预览。"
                 ),
             },
         ]
         trace: list[dict] = []
         finished_preview = False
 
-        for turn in range(1, 18):
-            log(f'[DeepSeek Agent] Turn {turn}: 请求 {model} 决策…')
-            resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model)
-            choice = (resp.get('choices') or [{}])[0]
-            msg = choice.get('message') or {}
-            content = (msg.get('content') or '').strip()
-            tool_calls = msg.get('tool_calls') or []
-            if content:
-                log(f'[DeepSeek] {content}')
-            messages.append(msg)
-            trace.append({'turn': turn, 'assistant': content, 'tool_calls': tool_calls})
+        try:
+            for turn in range(1, 20):
+                log(f'[DeepSeek Agent] Turn {turn}: 请求 {model} 决策…')
+                resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model)
+                choice = (resp.get('choices') or [{}])[0]
+                msg = choice.get('message') or {}
+                content = (msg.get('content') or '').strip()
+                tool_calls = msg.get('tool_calls') or []
+                if content:
+                    log(f'[DeepSeek] {content}')
+                messages.append(msg)
+                trace.append({'turn': turn, 'assistant': content, 'tool_calls': tool_calls})
 
-            if not tool_calls:
+                if not tool_calls:
+                    if finished_preview:
+                        rec['status'] = 'completed'
+                    else:
+                        rec['status'] = 'failed'
+                        rec['error'] = content or 'DeepSeek Agent 提前结束但未完成预览载入'
+                    break
+
+                pending_visuals: list[tuple[str, Path]] = []
+                for tc in tool_calls:
+                    fn_name = (tc.get('function') or {}).get('name', '')
+                    raw_args = (tc.get('function') or {}).get('arguments') or '{}'
+                    try:
+                        fn_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    except Exception:
+                        fn_args = {}
+                    log(f'[DeepSeek -> Tool] {fn_name}({json.dumps(fn_args, ensure_ascii=False)})')
+
+                    try:
+                        if fn_name == 'run_seethrough_split':
+                            rec['phase'] = 'split'
+                            set_step('split', 'running')
+                            plan_p = run / 'raw/config/plan.json'
+                            plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
+                            if not plan_d.get('require_user_approval', False):
+                                qjson = run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.json'
+                                if qjson.is_file():
+                                    qrec = json.loads(qjson.read_text(encoding='utf-8-sig'))
+                                    rev_p = run / 'processed/config/review.json'
+                                    rev_p.parent.mkdir(parents=True, exist_ok=True)
+                                    revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
+                                    cur_r = revs.get('base_open') or {}
+                                    if cur_r.get('status') != 'accept' or cur_r.get('sha256') != qrec.get('output_sha256'):
+                                        revs['base_open'] = {
+                                            'status': 'accept',
+                                            'attempt': attempt,
+                                            'image': str((run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.png').resolve()),
+                                            'sha256': qrec.get('output_sha256'),
+                                            'source': 'web_studio_default_mode',
+                                            'notes': '小白默认单图直通模式自动放行进入 SeeThrough 拆层',
+                                            'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                                        }
+                                        rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                            if not use_hf:
+                                _free_local_comfy_vram(log)
+                            split_env = dict(env)
+                            if use_hf:
+                                # Keep L40S warm across split -> upgrade_split_to_ultra4k (/refine_head), then pause immediately!
+                                split_env['LIVE2D_HF_KEEP_WARM'] = '1'
+                            rc = self._run_subprocess_streaming(
+                                [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'split', '--run', str(run)],
+                                split_env,
+                                rec,
+                            )
+                            if rc == 0:
+                                set_step('split', 'done')
+                                tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True}
+                            else:
+                                set_step('split', 'failed')
+                                tool_res = {'ok': False, 'error': rec['logs'][-1] if rec['logs'] else f'split exit {rc}'}
+
+                        elif fn_name == 'inspect_split_layers':
+                            rec['phase'] = 'qa'
+                            set_step('split', 'done')
+                            set_step('qa', 'running')
+                            tool_res = arp.inspect_split_layers(run, attempt)
+                            if tool_res.get('qa_sheet') and Path(tool_res['qa_sheet']).is_file():
+                                pending_visuals.append(('拆层视觉对照图（请亲眼检查 qwen、face、前后发、headwear 与裙子）', Path(tool_res['qa_sheet'])))
+
+                        elif fn_name == 'run_fix_face_scalp':
+                            rec['phase'] = 'qa'
+                            set_step('qa', 'running')
+                            tool_res = arp.run_fix_face_scalp(run, attempt, log_fn=log)
+
+                        elif fn_name == 'run_refine_head_hat':
+                            rec['phase'] = 'qa'
+                            set_step('qa', 'running')
+                            if not use_hf:
+                                _free_local_comfy_vram(log)
+                            tool_res = arp.run_refine_head_hat(
+                                run,
+                                attempt,
+                                crop_xyxy=fn_args.get('crop_xyxy') or [0, 0, 1376, 960],
+                                headwear_prompt=fn_args.get('headwear_prompt', ''),
+                                split_lining=bool(fn_args.get('split_lining', False)),
+                                backend='hf' if use_hf else 'local',
+                                log_fn=log,
+                            )
+
+                        elif fn_name == 'upgrade_split_to_ultra4k':
+                            rec['phase'] = 'qa'
+                            set_step('qa', 'running')
+                            if not use_hf:
+                                _free_local_comfy_vram(log)
+                            tool_res = arp.upgrade_split_ultra4k(
+                                run,
+                                attempt,
+                                crop_xyxy=fn_args.get('crop_xyxy'),
+                                headwear_prompt=fn_args.get('headwear_prompt', ''),
+                                split_lining=bool(fn_args.get('split_lining', False)),
+                                canvas_size=3840,
+                                backend='hf' if use_hf else 'local',
+                                device=os.environ.get('LIVE2D_HIRES_DEVICE', 'cpu'),
+                                pause_hf_after_refine=True,
+                                log_fn=log,
+                            )
+
+                        elif fn_name == 'build_psd_and_materials':
+                            rec['phase'] = 'psd'
+                            if use_hf:
+                                try:
+                                    from hf_l40s_manager import SEETHROUGH_SPACE_ID, pause_space_now
+                                    pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log)
+                                except Exception:
+                                    pass
+                            set_step('qa', 'done')
+                            set_step('psd', 'running')
+                            tool_res = arp.build_psd_and_materials(
+                                run,
+                                attempt,
+                                hair_layout=fn_args.get('hair_layout', 'rear_curtain'),
+                                neckwear_kind=fn_args.get('neckwear_kind', 'none'),
+                                use_trimmed_face=bool(fn_args.get('use_trimmed_face', True)),
+                                use_refined_headwear=bool(fn_args.get('use_refined_headwear', False)),
+                                split_hat_lining=bool(fn_args.get('split_hat_lining', False)),
+                                observation=fn_args.get('observation', ''),
+                                log_fn=log,
+                            )
+                            if tool_res.get('ok'):
+                                set_step('psd', 'done')
+                            else:
+                                set_step('psd', 'failed')
+
+                        elif fn_name == 'run_cubism_native_rigging':
+                            rec['phase'] = 'rig'
+                            set_step('rig', 'running')
+                            mat_p = Path(fn_args['materials_path'])
+                            tool_res = arp.run_cubism_native_rigging(
+                                run,
+                                mat_p,
+                                mouth_kind=fn_args.get('mouth_kind', 'normal'),
+                                motion_level=int(fn_args.get('motion_level', 10)),
+                                log_fn=log,
+                            )
+                            if tool_res.get('ok'):
+                                set_step('rig', 'done')
+                            else:
+                                set_step('rig', 'failed')
+
+                        elif fn_name == 'verify_runtime_sdk':
+                            rec['phase'] = 'verify'
+                            set_step('verify', 'running')
+                            m3 = Path(fn_args['model3_path'])
+                            tool_res = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
+                            if tool_res.get('verify_sheet') and Path(tool_res['verify_sheet']).is_file():
+                                pending_visuals.append(('官方 Cubism WebGL2 SDK 8 姿态实拍图（请亲眼验收转头、眨眼、张嘴与头饰/头发）', Path(tool_res['verify_sheet'])))
+
+                        elif fn_name == 'finish_and_load_preview':
+                            m3 = Path(fn_args['model3_path']).resolve()
+                            if not m3.is_file():
+                                tool_res = {'ok': False, 'error': f'model3 not found: {m3}'}
+                            else:
+                                if self.on_model_ready:
+                                    self.on_model_ready(m3)
+                                set_step('verify', 'done')
+                                finished_preview = True
+                                rec['model3'] = str(m3)
+                                rec['summary'] = fn_args.get('summary', '')
+                                log(f'[DeepSeek Agent] 已自动载入预览模型: {m3.name}')
+                                tool_res = {'ok': True, 'loaded_in_preview': str(m3)}
+                        else:
+                            tool_res = {'ok': False, 'error': f'Unknown tool: {fn_name}'}
+                    except Exception as exc:
+                        tool_res = {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+                        log(f'[Tool Error] {fn_name}: {tool_res["error"]}')
+
+                    res_str = json.dumps(tool_res, ensure_ascii=False)
+                    if len(res_str) > 6000:
+                        res_str = res_str[:6000] + '...(truncated)'
+                    messages.append({
+                        'role': 'tool',
+                        'tool_call_id': tc['id'],
+                        'name': fn_name,
+                        'content': res_str,
+                    })
+                    trace.append({'turn': turn, 'tool': fn_name, 'result': tool_res})
+
+                # Feed visual contact sheets directly to multimodal deepseek-flash right after tool responses!
+                if pending_visuals and not finished_preview:
+                    v_content: list[dict] = []
+                    for caption, vpath in pending_visuals:
+                        v_content.append({'type': 'text', 'text': caption})
+                        v_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(vpath, max_side=896)}})
+                        log(f'[DeepSeek Vision] 已将实拍图发送给 {model} 视觉复核: {vpath.name}')
+                    messages.append({'role': 'user', 'content': v_content})
+
+                # Persist trace after every turn
+                trace_path = run / 'processed/config/ds_agent_trace.json'
+                trace_path.parent.mkdir(parents=True, exist_ok=True)
+                trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
                 if finished_preview:
                     rec['status'] = 'completed'
-                else:
-                    rec['status'] = 'failed'
-                    rec['error'] = content or 'DeepSeek Agent 提前结束但未完成预览载入'
-                break
-
-            pending_visuals: list[tuple[str, Path]] = []
-            for tc in tool_calls:
-                fn_name = (tc.get('function') or {}).get('name', '')
-                raw_args = (tc.get('function') or {}).get('arguments') or '{}'
+                    break
+        finally:
+            if use_hf:
                 try:
-                    fn_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, pause_space_now
+                    pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log)
+                    pause_space_now(QWEN_SPACE_ID, log_fn=log)
                 except Exception:
-                    fn_args = {}
-                log(f'[DeepSeek -> Tool] {fn_name}({json.dumps(fn_args, ensure_ascii=False)})')
-
-                try:
-                    if fn_name == 'run_seethrough_split':
-                        rec['phase'] = 'split'
-                        set_step('split', 'running')
-                        # In beginner default mode (require_user_approval=False), record review acceptance
-                        # automatically for the generated qwen.png so psd_workflow.py split gate passes cleanly.
-                        plan_p = run / 'raw/config/plan.json'
-                        plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
-                        if not plan_d.get('require_user_approval', False):
-                            qjson = run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.json'
-                            if qjson.is_file():
-                                qrec = json.loads(qjson.read_text(encoding='utf-8-sig'))
-                                rev_p = run / 'processed/config/review.json'
-                                rev_p.parent.mkdir(parents=True, exist_ok=True)
-                                revs = json.loads(rev_p.read_text(encoding='utf-8-sig')) if rev_p.is_file() else {}
-                                cur_r = revs.get('base_open') or {}
-                                if cur_r.get('status') != 'accept' or cur_r.get('sha256') != qrec.get('output_sha256'):
-                                    revs['base_open'] = {
-                                        'status': 'accept',
-                                        'attempt': attempt,
-                                        'image': str((run / 'raw/generated/base_open' / f'a{attempt:02d}/qwen.png').resolve()),
-                                        'sha256': qrec.get('output_sha256'),
-                                        'source': 'web_studio_default_mode',
-                                        'notes': '小白默认单图直通模式自动放行进入 SeeThrough 拆层',
-                                        'reviewed_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                                    }
-                                    rev_p.write_text(json.dumps(revs, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-                        if not use_hf:
-                            _free_local_comfy_vram(log)
-                        rc = self._run_subprocess_streaming(
-                            [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'split', '--run', str(run)],
-                            env,
-                            rec,
-                        )
-                        if rc == 0:
-                            set_step('split', 'done')
-                            tool_res = {'ok': True, 'attempt': attempt, 'split_completed': True}
-                        else:
-                            set_step('split', 'failed')
-                            tool_res = {'ok': False, 'error': rec['logs'][-1] if rec['logs'] else f'split exit {rc}'}
-
-                    elif fn_name == 'inspect_split_layers':
-                        rec['phase'] = 'qa'
-                        set_step('split', 'done')
-                        set_step('qa', 'running')
-                        tool_res = arp.inspect_split_layers(run, attempt)
-                        if tool_res.get('qa_sheet') and Path(tool_res['qa_sheet']).is_file():
-                            pending_visuals.append(('拆层视觉对照图（请亲眼检查 qwen、face、前后发、headwear 与裙子）', Path(tool_res['qa_sheet'])))
-
-                    elif fn_name == 'run_fix_face_scalp':
-                        rec['phase'] = 'qa'
-                        set_step('qa', 'running')
-                        tool_res = arp.run_fix_face_scalp(run, attempt, log_fn=log)
-
-                    elif fn_name == 'run_refine_head_hat':
-                        rec['phase'] = 'qa'
-                        set_step('qa', 'running')
-                        if not use_hf:
-                            _free_local_comfy_vram(log)
-                        tool_res = arp.run_refine_head_hat(
-                            run,
-                            attempt,
-                            crop_xyxy=fn_args.get('crop_xyxy') or [0, 0, 960, 640],
-                            headwear_prompt=fn_args.get('headwear_prompt') or 'headwear',
-                            split_lining=bool(fn_args.get('split_lining', False)),
-                            backend='hf' if use_hf else 'local',
-                            log_fn=log,
-                        )
-
-                    elif fn_name == 'build_psd_and_materials':
-                        rec['phase'] = 'psd'
-                        set_step('qa', 'done')
-                        set_step('psd', 'running')
-                        tool_res = arp.build_psd_and_materials(
-                            run,
-                            attempt,
-                            hair_layout=fn_args.get('hair_layout', 'rear_curtain'),
-                            neckwear_kind=fn_args.get('neckwear_kind', 'none'),
-                            use_trimmed_face=bool(fn_args.get('use_trimmed_face', True)),
-                            use_refined_headwear=bool(fn_args.get('use_refined_headwear', False)),
-                            split_hat_lining=bool(fn_args.get('split_hat_lining', False)),
-                            observation=fn_args.get('observation', ''),
-                            log_fn=log,
-                        )
-                        if tool_res.get('ok'):
-                            set_step('psd', 'done')
-                        else:
-                            set_step('psd', 'failed')
-
-                    elif fn_name == 'run_cubism_native_rigging':
-                        rec['phase'] = 'rig'
-                        set_step('rig', 'running')
-                        mat_p = Path(fn_args['materials_path'])
-                        tool_res = arp.run_cubism_native_rigging(
-                            run,
-                            mat_p,
-                            mouth_kind=fn_args.get('mouth_kind', 'normal'),
-                            motion_level=int(fn_args.get('motion_level', 10)),
-                            log_fn=log,
-                        )
-                        if tool_res.get('ok'):
-                            set_step('rig', 'done')
-                        else:
-                            set_step('rig', 'failed')
-
-                    elif fn_name == 'verify_runtime_sdk':
-                        rec['phase'] = 'verify'
-                        set_step('verify', 'running')
-                        m3 = Path(fn_args['model3_path'])
-                        tool_res = arp.verify_runtime_sdk(m3, m3.parent.parent / 'sdk_verify_ds', log_fn=log)
-                        if tool_res.get('verify_sheet') and Path(tool_res['verify_sheet']).is_file():
-                            pending_visuals.append(('官方 Cubism WebGL2 SDK 8 姿态实拍图（请亲眼验收转头、眨眼、张嘴与头饰/头发）', Path(tool_res['verify_sheet'])))
-
-                    elif fn_name == 'finish_and_load_preview':
-                        m3 = Path(fn_args['model3_path']).resolve()
-                        if not m3.is_file():
-                            tool_res = {'ok': False, 'error': f'model3 not found: {m3}'}
-                        else:
-                            if self.on_model_ready:
-                                self.on_model_ready(m3)
-                            set_step('verify', 'done')
-                            finished_preview = True
-                            rec['model3'] = str(m3)
-                            rec['summary'] = fn_args.get('summary', '')
-                            log(f'[DeepSeek Agent] 已自动载入预览模型: {m3.name}')
-                            tool_res = {'ok': True, 'loaded_in_preview': str(m3)}
-                    else:
-                        tool_res = {'ok': False, 'error': f'Unknown tool: {fn_name}'}
-                except Exception as exc:
-                    tool_res = {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
-                    log(f'[Tool Error] {fn_name}: {tool_res["error"]}')
-
-                res_str = json.dumps(tool_res, ensure_ascii=False)
-                if len(res_str) > 6000:
-                    res_str = res_str[:6000] + '...(truncated)'
-                messages.append({
-                    'role': 'tool',
-                    'tool_call_id': tc['id'],
-                    'name': fn_name,
-                    'content': res_str,
-                })
-                trace.append({'turn': turn, 'tool': fn_name, 'result': tool_res})
-
-            # Feed visual contact sheets directly to multimodal deepseek-flash right after tool responses!
-            if pending_visuals and not finished_preview:
-                v_content: list[dict] = []
-                for caption, vpath in pending_visuals:
-                    v_content.append({'type': 'text', 'text': caption})
-                    v_content.append({'type': 'image_url', 'image_url': {'url': _encode_image_data_url(vpath, max_side=896)}})
-                    log(f'[DeepSeek Vision] 已将实拍图发送给 {model} 视觉复核: {vpath.name}')
-                messages.append({'role': 'user', 'content': v_content})
-
-            # Persist trace after every turn
-            trace_path = run / 'processed/config/ds_agent_trace.json'
-            trace_path.parent.mkdir(parents=True, exist_ok=True)
-            trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-
-            if finished_preview:
-                rec['status'] = 'completed'
-                break
+                    pass
 
         if rec['status'] == 'running':
             rec['status'] = 'completed' if finished_preview else 'failed'

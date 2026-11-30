@@ -95,7 +95,7 @@ def info(session, stage):
 
 def check_image(path, *, png=False):
     with Image.open(path) as image:
-        maximum = 16_777_216 if png else 2_097_152
+        maximum = 16_777_216 if png else 4_500_000
         if png and image.format != "PNG":
             raise ValueError(f"SeeThrough requires a PNG: {path}")
         if image.width * image.height > maximum:
@@ -189,6 +189,10 @@ def run(session, options):
     endpoint = options.command
     generating = endpoint == "generate"
     refining = endpoint == "refine_head"
+    # Hard safety guard: strictly refuse ZeroGPU (zero-a10g) on our private Spaces.
+    if os.environ.get("LIVE2D_ALLOW_ZEROGPU", "").strip() != "1":
+        from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, assert_not_zerogpu
+        assert_not_zerogpu(QWEN_SPACE_ID if generating else SEETHROUGH_SPACE_ID)
     base = space_url("qwen" if generating else "seethrough") + "/gradio_api"
     source = options.reference if generating else options.input
     check_image(source, png=not generating)

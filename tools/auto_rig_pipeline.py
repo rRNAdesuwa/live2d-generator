@@ -409,77 +409,97 @@ def _make_dot_nose(
     return out_path
 
 
+def _split_wrap_layer_back_front(
+    outer_p: Path,
+    outer_d_p: Path,
+    inner_p: Path,
+    inner_d_p: Path,
+    back_out: Path,
+    front_out: Path,
+    *,
+    diff_thresh: float = 4.0,
+    min_gap: float = 6.0,
+    min_ov_px: int = 40,
+    blend_ratio: float = 0.38,
+) -> tuple[Path | None, Path | None]:
+    """Split a wrap-around layer (`neckwear`, scarf-merged `topwear`, or low-cut `footwear`) into
+    a rear rim (`*_back`, behind `inner_p`) and a front surface (`*_front`, in front of `inner_p`)
+    using SeeThrough's native Marigold depth maps (smaller depth = closer to camera).
+    Returns `(back_out, front_out)`, or `(None, outer_p)` if `outer_p` does not wrap behind `inner_p`.
+    """
+    if not outer_p.is_file():
+        return None, None
+    if not (outer_d_p.is_file() and inner_p.is_file() and inner_d_p.is_file()):
+        return None, outer_p
+
+    o_rgba = np.asarray(Image.open(outer_p).convert("RGBA"))
+    o_d = np.asarray(Image.open(outer_d_p).convert("L")).astype(np.float32)
+    i_a = np.asarray(Image.open(inner_p).convert("RGBA"))[..., 3] > 16
+    i_d = np.asarray(Image.open(inner_d_p).convert("L")).astype(np.float32)
+
+    o_a = o_rgba[..., 3] > 16
+    ov = o_a & i_a
+    if int(ov.sum()) < min_ov_px:
+        return None, outer_p
+
+    diff = o_d - i_d
+    back_ov = ov & (diff > diff_thresh)
+    front_ov = ov & (diff <= diff_thresh)
+    if int(back_ov.sum()) < min_ov_px or int(front_ov.sum()) < min_ov_px:
+        return None, outer_p
+
+    back_med = float(np.median(o_d[back_ov]))
+    front_med = float(np.median(o_d[front_ov]))
+    if back_med - front_med < min_gap:
+        return None, outer_p
+
+    # Bias threshold slightly toward front_med (blend_ratio=0.38) so side corners of the rear collar/heel
+    # rim (which transition smoothly in depth) stay cleanly on the back layer rather than clipping the front.
+    thresh = front_med + blend_ratio * (back_med - front_med)
+    bys, bxs = np.where(back_ov)
+    scale_k = max(1.0, o_rgba.shape[0] / 1280.0)
+    y_cut = int(np.percentile(bys, 98)) + int(round(6 * scale_k))
+    x_pad = max(int(round(14 * scale_k)), int((bxs.max() - bxs.min()) * 0.35))
+    x_lo = max(0, int(bxs.min()) - x_pad)
+    x_hi = min(o_rgba.shape[1], int(bxs.max()) + x_pad)
+
+    yy, xx = np.indices(o_a.shape)
+    back_mask = (o_rgba[..., 3] > 0) & (o_d >= thresh) & (yy <= y_cut) & (xx >= x_lo) & (xx <= x_hi)
+    if int(back_mask.sum()) < min_ov_px:
+        return None, outer_p
+
+    from scipy.ndimage import binary_dilation, gaussian_filter
+    front_raw = (o_rgba[..., 3] > 0) & (~back_mask)
+    dil_it = max(2, int(round(1.5 * scale_k)))
+    seam_zone = binary_dilation(back_mask, iterations=dil_it) & binary_dilation(front_raw, iterations=dil_it)
+    back_w = back_mask.astype(np.float32)
+    blurred = np.clip(gaussian_filter(back_w, sigma=0.9 * min(scale_k, 1.5)), 0.0, 1.0)
+    back_w = np.where(seam_zone, blurred, back_w)
+    back_w = np.where(o_rgba[..., 3] > 0, back_w, 0.0)
+    front_w = np.where(o_rgba[..., 3] > 0, 1.0 - back_w, 0.0)
+
+    back_img = o_rgba.copy()
+    back_img[..., 3] = np.clip(np.round(o_rgba[..., 3].astype(np.float32) * back_w), 0, 255).astype(np.uint8)
+    front_img = o_rgba.copy()
+    front_img[..., 3] = np.clip(np.round(o_rgba[..., 3].astype(np.float32) * front_w), 0, 255).astype(np.uint8)
+
+    Image.fromarray(back_img, "RGBA").save(back_out)
+    Image.fromarray(front_img, "RGBA").save(front_out)
+    return back_out, front_out
+
+
 def _split_neckwear_back_front(
     qwen_dir: Path,
     split_root: Path,
 ) -> tuple[Path | None, Path | None]:
-    """Split a wrap-around scarf/collar (`neckwear.png`) into back rim (`neckwear_back`, behind neck)
-    and front wrap (`neckwear_front`, in front of neck) using SeeThrough's native Marigold depth maps
-    (`neckwear_depth.png` vs `neck_depth.png`). Returns (back_path, front_path), or (None, neckwear_path)
-    if neckwear does not wrap behind the neck.
-    """
-    nw_p = qwen_dir / "neckwear.png"
-    nwd_p = qwen_dir / "neckwear_depth.png"
-    nk_p = qwen_dir / "neck.png"
-    nkd_p = qwen_dir / "neck_depth.png"
-    if not nw_p.is_file():
-        return None, None
-    if not (nwd_p.is_file() and nk_p.is_file() and nkd_p.is_file()):
-        return None, nw_p
-
-    nw_rgba = np.asarray(Image.open(nw_p).convert("RGBA"))
-    nw_d = np.asarray(Image.open(nwd_p).convert("L")).astype(np.float32)
-    nk_a = np.asarray(Image.open(nk_p).convert("RGBA"))[..., 3] > 16
-    nk_d = np.asarray(Image.open(nkd_p).convert("L")).astype(np.float32)
-
-    nw_a = nw_rgba[..., 3] > 16
-    ov = nw_a & nk_a
-    if int(ov.sum()) < 80:
-        return None, nw_p
-
-    # Smaller Marigold depth = closer to camera; larger depth = behind neck!
-    diff = nw_d - nk_d
-    back_ov = ov & (diff > 6.0)
-    front_ov = ov & (diff <= 6.0)
-    if int(back_ov.sum()) < 60 or int(front_ov.sum()) < 60:
-        return None, nw_p
-
-    back_med = float(np.median(nw_d[back_ov]))
-    front_med = float(np.median(nw_d[front_ov]))
-    if back_med - front_med < 10.0:
-        return None, nw_p
-    thresh = 0.5 * (back_med + front_med)
-    # Restrict back rim vertically to the upper/rear opening band so lower scarf folds stay front
-    bys, bxs = np.where(back_ov)
-    y_cut = int(np.percentile(bys, 96)) + 6
-    x_pad = max(14, int((bxs.max() - bxs.min()) * 0.35))
-    x_lo, x_hi = max(0, int(bxs.min()) - x_pad), min(nw_rgba.shape[1], int(bxs.max()) + x_pad)
-
-    yy, xx = np.indices(nw_a.shape)
-    back_mask = (nw_rgba[..., 3] > 0) & (nw_d >= thresh) & (yy <= y_cut) & (xx >= x_lo) & (xx <= x_hi)
-    if int(back_mask.sum()) < 60:
-        return None, nw_p
-
-    # Smooth feather only along the internal seam between back and front (never leaving ghost rim on outer top edge)
-    from scipy.ndimage import binary_dilation, gaussian_filter
-    front_raw = (nw_rgba[..., 3] > 0) & (~back_mask)
-    seam_zone = binary_dilation(back_mask, iterations=2) & binary_dilation(front_raw, iterations=2)
-    back_w = back_mask.astype(np.float32)
-    blurred = np.clip(gaussian_filter(back_w, sigma=0.9), 0.0, 1.0)
-    back_w = np.where(seam_zone, blurred, back_w)
-    back_w = np.where(nw_rgba[..., 3] > 0, back_w, 0.0)
-    front_w = np.where(nw_rgba[..., 3] > 0, 1.0 - back_w, 0.0)
-
-    back_img = nw_rgba.copy()
-    back_img[..., 3] = np.clip(np.round(nw_rgba[..., 3].astype(np.float32) * back_w), 0, 255).astype(np.uint8)
-    front_img = nw_rgba.copy()
-    front_img[..., 3] = np.clip(np.round(nw_rgba[..., 3].astype(np.float32) * front_w), 0, 255).astype(np.uint8)
-
-    back_p = split_root / "neckwear_back_auto.png"
-    front_p = split_root / "neckwear_front_auto.png"
-    Image.fromarray(back_img, "RGBA").save(back_p)
-    Image.fromarray(front_img, "RGBA").save(front_p)
-    return back_p, front_p
+    return _split_wrap_layer_back_front(
+        qwen_dir / "neckwear.png",
+        qwen_dir / "neckwear_depth.png",
+        qwen_dir / "neck.png",
+        qwen_dir / "neck_depth.png",
+        split_root / "neckwear_back_auto.png",
+        split_root / "neckwear_front_auto.png",
+    )
 
 
 def _clean_floating_bg_artifacts(layer_path: Path, qwen_png: Path) -> tuple[Path, int]:
@@ -534,7 +554,7 @@ def run_refine_head_hat(
     project_dir: Path,
     attempt: int,
     crop_xyxy: list[int],
-    headwear_prompt: str,
+    headwear_prompt: str = "",
     split_lining: bool = False,
     backend: str = "hf",
     log_fn: Callable[[str], None] | None = None,
@@ -547,14 +567,15 @@ def run_refine_head_hat(
     next_num = len([p for p in hr_root.glob("hat_*") if p.is_dir()]) + 1
     out_dir = hr_root / f"hat_{next_num:02d}"
     crop_str = ",".join(str(int(v)) for v in crop_xyxy)
-    if not headwear_prompt.lower().startswith("headwear"):
-        headwear_prompt = "headwear, " + headwear_prompt
+    clean_prompt = (headwear_prompt or "").strip()
+    if clean_prompt and not clean_prompt.lower().startswith("headwear"):
+        clean_prompt = "headwear, " + clean_prompt
     cmd = [
         str(PYTHON_EXE), "-B", str(ROOT / "tools/refine_head_hat.py"),
         "--input", str(qwen_png),
         "--output", str(out_dir),
         "--crop", crop_str,
-        "--headwear-prompt", headwear_prompt[:235],
+        "--headwear-prompt", clean_prompt[:235],
         "--backend", backend,
     ]
     if split_lining:
@@ -575,6 +596,142 @@ def run_refine_head_hat(
     return {"ok": True, "output_dir": str(out_dir), "layer_px": stats, "cleaned_floating_bg_px": cleaned_removed}
 
 
+def upgrade_split_ultra4k(
+    project_dir: Path,
+    attempt: int,
+    crop_xyxy: list[int] | None = None,
+    headwear_prompt: str = "",
+    split_lining: bool = False,
+    canvas_size: int = 3840,
+    backend: str = "hf",
+    device: str | None = None,
+    pause_hf_after_refine: bool = True,
+    log_fn: Callable[[str], None] | None = None,
+) -> dict:
+    """Option-1 Ultra-4K upgrade (3840x3840 default):
+      1. Ensure native 1280x1280 Group 1 `raw_head/*.png` via /refine_head (reusing an existing
+         refine dir when headwear_prompt is empty and raw_head already exists, or running on HF L40S).
+      2. Immediately pause HF SeeThrough L40S Space (when backend=='hf' and pause_hf_after_refine=True)
+         before local pure-CPU RealESRGAN runs so GPU billing stops right away.
+      3. Run tools/upgrade_seethrough_hires.py (Voronoi RealESRGAN RGB + smooth Lanczos Alpha, pure CPU
+         by default) to produce `qwen_hires_3840/` with lossless native head/eyes & crisp 4K body.
+      4. Optionally split headwear at 3840x3840 into `hat_front.png` & `hat_lining.png` when split_lining=True.
+    """
+    split_root = project_dir / "raw/splited/base_open" / f"a{attempt:02d}"
+    src_qwen = split_root / "qwen"
+    if not src_qwen.is_dir():
+        return {"ok": False, "error": f"Base 1280 split directory missing: {src_qwen}"}
+
+    hat_dir = _latest_hat_refine_dir(split_root)
+    need_refine = True
+    if hat_dir is not None and (hat_dir / "raw_head/face.png").is_file() and (hat_dir / "execution-receipt.json").is_file():
+        existing_hw_p = hat_dir / "raw_head/headwear.png"
+        existing_hw_px = int((np.asarray(Image.open(existing_hw_p).convert("RGBA"))[..., 3] > 16).sum()) if existing_hw_p.is_file() else 0
+        if not (headwear_prompt or "").strip() or existing_hw_px >= 1000:
+            need_refine = False
+            if log_fn:
+                log_fn(f"[Ultra-4K] 复用已有原生 raw_head ({hat_dir.name}, headwear_px={existing_hw_px})，无需重复调用远端 GPU")
+
+    refine_res = None
+    if need_refine:
+        if not crop_xyxy:
+            info = inspect_split_layers(project_dir, attempt)
+            crop_xyxy = (info.get("headwear_hint") or {}).get("suggested_head_crop_xyxy")
+        if not crop_xyxy:
+            qwen_png = project_dir / "raw/generated/base_open" / f"a{attempt:02d}/qwen.png"
+            with Image.open(qwen_png) as qim:
+                qw, qh = qim.size
+            crop_xyxy = [int(qw * 0.12), 0, int(qw * 0.88), int(qh * 0.42)]
+        if log_fn:
+            log_fn(f"[Ultra-4K] 调用原生 Group 1 /refine_head 获取未缩水 1280×1280 raw_head (crop={crop_xyxy}, prompt={headwear_prompt!r})...")
+        refine_res = run_refine_head_hat(
+            project_dir,
+            attempt,
+            crop_xyxy=crop_xyxy,
+            headwear_prompt=headwear_prompt,
+            split_lining=False,
+            backend=backend,
+            log_fn=log_fn,
+        )
+        if not refine_res.get("ok"):
+            return {"ok": False, "stage": "refine_head", "error": refine_res.get("error")}
+        hat_dir = Path(refine_res["output_dir"])
+
+    if backend == "hf" and pause_hf_after_refine:
+        try:
+            from hf_l40s_manager import SEETHROUGH_SPACE_ID, pause_space_now
+            pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log_fn)
+        except Exception as exc:
+            if log_fn:
+                log_fn(f"[Ultra-4K] 暂停 SeeThrough L40S 警告: {exc}")
+
+    assert hat_dir is not None
+    out_qwen = split_root / f"qwen_hires_{canvas_size}"
+    eff_device = (device or os.environ.get("LIVE2D_HIRES_DEVICE", "cpu")).strip() or "cpu"
+    if log_fn:
+        log_fn(f"[Ultra-4K] 正在执行方案1 升级 ({canvas_size}×{canvas_size}, device={eff_device} 纯CPU不占本机显卡, 原生 raw_head 无损保留 + RealESRGAN Voronoi RGB / Lanczos Alpha)...")
+    cmd = [
+        str(PYTHON_EXE), "-B", str(ROOT / "tools/upgrade_seethrough_hires.py"),
+        "--src-qwen-dir", str(src_qwen),
+        "--head-refine-dir", str(hat_dir),
+        "--out-qwen-dir", str(out_qwen),
+        "--canvas-size", str(canvas_size),
+        "--device", eff_device,
+    ]
+    # If an earlier refine_head captured headwear (e.g. hat_01) while latest was bare head, pass as fallback
+    all_hats = sorted([p for p in (split_root / "head_refine").glob("hat_*") if p.is_dir()]) if (split_root / "head_refine").is_dir() else []
+    for prev_h in reversed(all_hats):
+        if prev_h != hat_dir and (prev_h / "raw_head/headwear.png").is_file():
+            cmd += ["--extra-headwear-dir", str(prev_h)]
+            break
+
+    rc, tail = _stream_cmd(cmd, log_fn=log_fn)
+    if rc != 0:
+        return {"ok": False, "stage": "upgrade_seethrough_hires", "error": tail}
+
+    # If headwear.png was empty in raw_head but non-empty in base 1280 split, upscale base headwear cleanly
+    hires_hw = out_qwen / "headwear.png"
+    base_hw = src_qwen / "headwear.png"
+    if (not hires_hw.is_file() or int((np.asarray(Image.open(hires_hw).convert("RGBA"))[..., 3] > 16).sum()) < 200) and base_hw.is_file():
+        base_px = int((np.asarray(Image.open(base_hw).convert("RGBA"))[..., 3] > 16).sum())
+        if base_px >= 200:
+            from upgrade_seethrough_hires import DEFAULT_ESRGAN, load_esrgan, upscale_layer
+            net, dt = (load_esrgan(DEFAULT_ESRGAN, device=eff_device) if DEFAULT_ESRGAN.is_file() else (None, None))
+            up_hw = upscale_layer(base_hw, canvas_size, net=net, dtype=dt, device=eff_device)
+            up_hw.save(hires_hw)
+            if log_fn:
+                log_fn(f"[Ultra-4K] 已从原生 1280 headwear ({base_px}px) 高清补全至 {canvas_size}×{canvas_size}")
+
+    lining_info = None
+    if split_lining and hires_hw.is_file() and (out_qwen / "headwear_depth.png").is_file():
+        try:
+            from refine_head_hat import split_hat_lining as _split_lining_fn
+            lining_info = _split_lining_fn(hires_hw, out_qwen / "headwear_depth.png", out_qwen)
+            if log_fn:
+                log_fn(f"[Ultra-4K] 已按 Marigold 深度拆分 4K 前帽面与后帽衬: {lining_info}")
+        except Exception as exc:
+            if log_fn:
+                log_fn(f"[Ultra-4K] 拆分帽衬警告: {exc}")
+
+    # Summary stats of upgraded 4K layers
+    placed_stats = {}
+    for p in sorted(out_qwen.glob("*.png")):
+        if p.name.endswith("_depth.png"):
+            continue
+        arr = np.asarray(Image.open(p).convert("RGBA"))
+        placed_stats[p.stem] = int((arr[..., 3] > 16).sum())
+
+    return {
+        "ok": True,
+        "canvas_size": canvas_size,
+        "hires_dir": str(out_qwen),
+        "head_refine_dir": str(hat_dir),
+        "device": eff_device,
+        "layer_px": placed_stats,
+        "hat_lining_split": lining_info,
+    }
+
+
 def build_psd_and_materials(
     project_dir: Path,
     attempt: int,
@@ -584,14 +741,20 @@ def build_psd_and_materials(
     use_refined_headwear: bool = False,
     split_hat_lining: bool = False,
     observation: str = "",
+    use_hires: bool = True,
+    hires_canvas: int = 3840,
     log_fn: Callable[[str], None] | None = None,
 ) -> dict:
     """Build verified back-to-front layered PSD + rigging/auto_materials.json for Cubism auto-rigging."""
     from psd_builder import build_psd
 
     split_root = project_dir / "raw/splited/base_open" / f"a{attempt:02d}"
-    qwen_dir = split_root / "qwen"
+    hires_dir = split_root / f"qwen_hires_{hires_canvas}"
+    hires_active = bool(use_hires and hires_dir.is_dir() and (hires_dir / "face.png").is_file())
+    qwen_dir = hires_dir if hires_active else (split_root / "qwen")
     hat_dir = _latest_hat_refine_dir(split_root)
+    if hires_active and log_fn:
+        log_fn(f"[AutoAgent] 使用 Ultra-4K 高清图源 ({hires_canvas}×{hires_canvas}): {qwen_dir}")
 
     def pick_layer(filename: str, alt: Path | None = None) -> Path | None:
         if alt and alt.is_file():
@@ -599,7 +762,28 @@ def build_psd_and_materials(
         p = qwen_dir / filename
         return p if p.is_file() else None
 
-    face_src = pick_layer("face.png", split_root / "face_trimmed_auto.png" if use_trimmed_face else None)
+    trimmed_face_p: Path | None = None
+    if use_trimmed_face:
+        if hires_active:
+            trimmed_face_p = split_root / f"face_trimmed_auto_{hires_canvas}.png"
+            if not trimmed_face_p.is_file() and all((qwen_dir / f"{k}.png").is_file() for k in ("face", "front hair", "back hair")):
+                cmd_trim = [
+                    str(PYTHON_EXE), "-B", str(ROOT / "tools/fix_face_scalp.py"),
+                    "--face", str(qwen_dir / "face.png"),
+                    "--front-hair", str(qwen_dir / "front hair.png"),
+                    "--back-hair", str(qwen_dir / "back hair.png"),
+                    "--output", str(trimmed_face_p),
+                    "--preview", str(split_root / f"face_scalp_preview_{hires_canvas}.png"),
+                ]
+                if (qwen_dir / "eyebrow.png").is_file():
+                    cmd_trim += ["--eyebrow", str(qwen_dir / "eyebrow.png")]
+                if (qwen_dir / "eyewhite.png").is_file():
+                    cmd_trim += ["--eyewhite", str(qwen_dir / "eyewhite.png")]
+                _stream_cmd(cmd_trim, log_fn=log_fn)
+        else:
+            trimmed_face_p = split_root / "face_trimmed_auto.png"
+
+    face_src = pick_layer("face.png", trimmed_face_p if use_trimmed_face else None)
     if face_src is None:
         return {"ok": False, "error": "face.png not found"}
 
@@ -635,11 +819,43 @@ def build_psd_and_materials(
     handwear_in_front = _is_in_front("handwear.png", "topwear.png", default=False)
     neck_in_front = _is_in_front("neck.png", "topwear.png", default=True)
     nw_back_p, nw_front_p = _split_neckwear_back_front(qwen_dir, split_root)
+    tw_back_p: Path | None = None
+    tw_front_p: Path | None = pick_layer("topwear.png")
     if nw_back_p is not None:
         # When scarf wraps around neck, keep neck in front of rear collar/scarf back rim and behind scarf front fold!
         neck_in_front = True
         if log_fn:
             log_fn(f"[AutoAgent] 已按原生 Marigold 深度将围巾/颈饰拆分为后缘({nw_back_p.name})与前缘({nw_front_p.name})，脖子置于两者之间。")
+    else:
+        # When SeeThrough merged a wrap-around scarf/turtleneck/collar into topwear.png, split topwear vs neck!
+        tw_back_p, tw_front_p = _split_wrap_layer_back_front(
+            qwen_dir / "topwear.png",
+            qwen_dir / "topwear_depth.png",
+            qwen_dir / "neck.png",
+            qwen_dir / "neck_depth.png",
+            split_root / "topwear_back_auto.png",
+            split_root / "topwear_front_auto.png",
+        )
+        if tw_back_p is not None:
+            neck_in_front = False  # topwear_back(296) < neck(310) < topwear_front(318)
+            if log_fn:
+                log_fn(f"[AutoAgent] 检测到围巾/领口并入 topwear，已按原生 Marigold 深度拆分为后领缘({tw_back_p.name}) < 脖子 < 前围巾/上衣({tw_front_p.name})。")
+
+    # Footwear vs legwear: shoes/boots ALWAYS belong in front of socks/tights!
+    # For low-cut loafers / boots with visible inner heel rim, split footwear_back < legwear < footwear_front.
+    fw_back_p, fw_front_p = _split_wrap_layer_back_front(
+        qwen_dir / "footwear.png",
+        qwen_dir / "footwear_depth.png",
+        qwen_dir / "legwear.png",
+        qwen_dir / "legwear_depth.png",
+        split_root / "footwear_back_auto.png",
+        split_root / "footwear_front_auto.png",
+        diff_thresh=4.0,
+        min_gap=6.0,
+        blend_ratio=0.42,
+    )
+    if fw_back_p is not None and log_fn:
+        log_fn(f"[AutoAgent] 已按原生 Marigold 深度将鞋子拆分为鞋内后跟({fw_back_p.name}) < 腿袜(legwear) < 鞋面({fw_front_p.name})。")
 
     nose_dot_p = _make_dot_nose(
         pick_layer("nose.png"),
@@ -649,32 +865,51 @@ def build_psd_and_materials(
         split_root / "nose_dot_auto.png",
     )
 
+    # Complete flat eyelid-clipped irises into smooth full vertical ovals (preserves 100% neutral pixels)
+    iris_src_p = pick_layer("irides.png")
+    if iris_src_p is not None and iris_src_p.is_file():
+        try:
+            from complete_iris_oval import complete_irides_oval
+            oval_out = split_root / ("irides_oval_auto_3840.png" if hires_active else "irides_oval_auto.png")
+            oval_res = complete_irides_oval(iris_src_p, oval_out, face_center_x=face_center_x)
+            if oval_res.get("ok") and oval_out.is_file():
+                iris_src_p = oval_out
+                if log_fn:
+                    log_fn(f"[AutoAgent] 已补齐眼球完整竖椭圆弧帽（消除上下眼睑水平截断线）: {oval_res.get('eyes')}")
+        except Exception as exc:
+            if log_fn:
+                log_fn(f"[AutoAgent] 眼球椭圆补齐跳过（沿用原 irides.png）: {exc}")
+
     # Ordered back-to-front layer plan (slot, part, source_path, draw_order)
     # Include ALL non-empty SeeThrough V3 semantic layers so arms/sleeves (handwear),
-    # scarves (neckwear_back/front), wings, tail, glasses (eyewear), earrings (earwear) are NEVER dropped!
+    # scarves (neckwear_back/front or topwear_back/front), footwear_back/front, wings, tail, glasses, earrings are NEVER dropped!
     plan_specs: list[tuple[str, str, Path | None, int]] = []
-    hl_p = _resolve_hat_file(hat_dir, "hat_lining.png")
-    if use_refined_headwear and split_hat_lining and hl_p is not None:
+    hl_p = (pick_layer("hat_lining.png") if hires_active else None) or _resolve_hat_file(hat_dir, "hat_lining.png")
+    if (use_refined_headwear or hires_active) and split_hat_lining and hl_p is not None:
         plan_specs.append(("hat_lining", "HAIR", hl_p, 100))
 
+    topwear_order = 318 if tw_back_p is not None else 280
+    neck_order = 310 if (tw_back_p is not None or neck_in_front) else 272
     plan_specs.extend([
         ("wings", "WINGS", pick_layer("wings.png"), 115),
         ("tail", "TAIL", pick_layer("tail.png"), 125),
         ("hair_back", "HAIR", pick_layer("back hair.png"), 140),
         ("body", "BODY", pick_layer("body.png"), 180),
-        ("footwear", "LEG", pick_layer("footwear.png"), 200),
-        ("legwear", "LEG", pick_layer("legwear.png"), 220),
+        ("footwear_back", "LEG", fw_back_p, 195),
+        ("legwear", "LEG", pick_layer("legwear.png"), 210),
+        ("footwear", "LEG", fw_front_p, 225),
         ("bottomwear", "SKIRT", pick_layer("bottomwear.png"), 250),
-        ("handwear", "ARM", pick_layer("handwear.png"), 295 if handwear_in_front else 265),
-        ("topwear", "BODY", pick_layer("topwear.png"), 280),
+        ("handwear", "ARM", pick_layer("handwear.png"), (topwear_order + 5) if handwear_in_front else 265),
+        ("topwear_back", "BODY", tw_back_p, 296),
+        ("topwear", "BODY", tw_front_p, topwear_order),
         ("neckwear_back", "NECK", nw_back_p, 298),
-        ("neck", "NECK", pick_layer("neck.png"), 310 if neck_in_front else 272),
+        ("neck", "NECK", pick_layer("neck.png"), neck_order),
         ("neckwear", "NECK", nw_front_p, 325),
         ("ears", "EAR", pick_layer("ears.png"), 340),
         ("earwear", "EAR", pick_layer("earwear.png"), 350),
         ("face", "FACE", face_src, 400),
         ("eye_white", "EYE", pick_layer("eyewhite.png"), 440),
-        ("iris", "EYE_BALL", pick_layer("irides.png"), 460),
+        ("iris", "EYE_BALL", iris_src_p, 460),
         ("lash", "EYE", pick_layer("eyelash.png"), 490),
         ("brow", "BROW", pick_layer("eyebrow.png"), 520),
         ("nose", "NOSE", nose_dot_p, 540),
@@ -684,7 +919,14 @@ def build_psd_and_materials(
     ])
 
     qwen_png = project_dir / "raw/generated/base_open" / f"a{attempt:02d}/qwen.png"
-    if use_refined_headwear:
+    if hires_active:
+        hw_p = (pick_layer("hat_front.png") if split_hat_lining else None) or pick_layer("headwear.png")
+        if hw_p is not None:
+            hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
+            if rem > 0 and log_fn:
+                log_fn(f"[AutoAgent] 已自动清除 4K 头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
+            plan_specs.append(("headwear", "HAIR", hw_p, 720))
+    elif use_refined_headwear:
         hw_p = (_resolve_hat_file(hat_dir, "hat_front.png") if split_hat_lining else None) or _resolve_hat_file(hat_dir, "headwear.png")
         if hw_p is not None:
             hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
@@ -859,8 +1101,42 @@ def _reparent_static_head_tree(
             break
     detached_any = False
     head_artmeshes = ("Native_hair_front", "Native_hair_back", "Native_headwear", "Native_hat_lining", "Native_earwear", "Native_eyewear")
+    body_breath = cats.get("BREATH") or cats.get("UPPER_BODY_Z")
+    lower_body = cats.get("LOWER_BODY")
+    reparent_to_body_list: list[tuple[str, str]] = []
     if root_guid is not None:
         from cubism_attachment import points as mesh_points
+
+        def _detach_to_root(tid_name: str, reason: str) -> None:
+            nonlocal detached_any
+            s = doc.source(tid_name)
+            if s.tag != "CArtMeshSource":
+                return
+            forms = doc.forms(s)
+            if len(forms) != 1:
+                return
+            p_node = doc.named(s, "targetDeformerGuid", "CDeformerGuid")
+            canvas_xy = mesh_points(doc, s).ravel()
+            if p_node.get("xs.id"):
+                import copy as _copy
+                doc.root.find("shared").append(_copy.deepcopy(p_node))
+            if root_guid.get("xs.id"):
+                doc.set_ref(p_node, root_guid)
+            else:
+                xs_n = p_node.get("xs.n")
+                p_node.clear()
+                if xs_n is not None:
+                    p_node.set("xs.n", xs_n)
+                for k, v in root_guid.attrib.items():
+                    if not k.startswith("xs."):
+                        p_node.set(k, v)
+            pos_node = doc.field(forms[0][1], "positions")
+            pos_node.set("count", str(len(canvas_xy)))
+            pos_node.text = " ".join(f"{v:.10g}" for v in canvas_xy)
+            detached_any = True
+            if log_fn:
+                log_fn(reason)
+
         for tid in head_artmeshes:
             if tid not in existing_ids:
                 continue
@@ -874,29 +1150,21 @@ def _reparent_static_head_tree(
             p_guid = doc.resolve(p_node) if p_node is not None else None
             parent_id = by_uuid.get(p_guid.get("uuid")) if p_guid is not None else None
             if parent_id is not None and parent_id not in head_rot_ancestors:
-                # Re-attach to ROOT with exact canvas source positions (static 1-form mesh)
-                forms = doc.forms(s)
-                if len(forms) == 1:
-                    canvas_xy = mesh_points(doc, s).ravel()
-                    if p_node.get("xs.id"):
-                        import copy as _copy
-                        doc.root.find("shared").append(_copy.deepcopy(p_node))
-                    if root_guid.get("xs.id"):
-                        doc.set_ref(p_node, root_guid)
-                    else:
-                        xs_n = p_node.get("xs.n")
-                        p_node.clear()
-                        if xs_n is not None:
-                            p_node.set("xs.n", xs_n)
-                        for k, v in root_guid.attrib.items():
-                            if not k.startswith("xs."):
-                                p_node.set(k, v)
-                    pos_node = doc.field(forms[0][1], "positions")
-                    pos_node.set("count", str(len(canvas_xy)))
-                    pos_node.text = " ".join(f"{v:.10g}" for v in canvas_xy)
-                    detached_any = True
-                    if log_fn:
-                        log_fn(f"[Hierarchy] 将误归入躯干分支 {parent_id} 的 {tid} 剥离回根以便挂入 {head_rot}")
+                _detach_to_root(tid, f"[Hierarchy] 将误归入躯干分支 {parent_id} 的 {tid} 剥离回根以便挂入 {head_rot}")
+
+        # Ensure torso collar/scarf back & front rims are NEVER misclassified under HEAD (move onto body_breath)
+        if body_breath and body_breath in existing_ids:
+            for torso_tid in ("Native_neckwear_back", "Native_neckwear", "Native_topwear_back", "Native_topwear"):
+                if torso_tid in existing_ids and head_rot in ancestors_of(torso_tid):
+                    _detach_to_root(torso_tid, f"[Hierarchy] 将误归入头部的 {torso_tid} 剥离回躯干 {body_breath}")
+                    reparent_to_body_list.append((torso_tid, body_breath))
+
+        # Ensure lower-body footwear_back / footwear / legwear are ALWAYS under LOWER_BODY (Warp4)
+        if lower_body and lower_body in existing_ids:
+            for leg_tid in ("Native_footwear_back", "Native_footwear", "Native_legwear"):
+                if leg_tid in existing_ids and lower_body not in ancestors_of(leg_tid):
+                    _detach_to_root(leg_tid, f"[Hierarchy] 将 {leg_tid} 剥离回根以便统一归入下身 {lower_body}")
+                    reparent_to_body_list.append((leg_tid, lower_body))
 
     input_for_hier = cmo3_path
     if detached_any:
@@ -909,6 +1177,8 @@ def _reparent_static_head_tree(
         head_rot_ancestors = ancestors_of(head_rot)
 
     ops = []
+    for target_tid, dst_parent in reparent_to_body_list:
+        ops.append({"op": "reparent_preserve", "target": target_tid, "parent": dst_parent})
     # Step 1: Reparent ALL AutoFace XY roots (face, eyes, brows, ears, mouth, nose) + hair/headwear under head_rot!
     reparented_to_head: set[str] = set()
     for tid in (
@@ -1121,110 +1391,11 @@ def _add_headwear_body_gaze_controls(
         })
         changed.append(f"roll:{head_rot}")
 
-    # 4a. Body X/Z on UPPER_BODY_Z (within LAYER ±3 deg policy, anchored at waist)
-    ensure_parameter(doc, "ParamBreath", "呼吸", 0.0, 1.0, 0.0)
-    ensure_parameter(doc, "ParamBodyAngleX", "体の回転 X", -10.0, 10.0, 0.0)
-    ensure_parameter(doc, "ParamBodyAngleY", "体の回転 Y", -10.0, 10.0, 0.0)
-    ensure_parameter(doc, "ParamBodyAngleZ", "体の回転 Z", -10.0, 10.0, 0.0)
-
-    body_xz = cats.get("UPPER_BODY_Z") or cats.get("UPPER_BODY") or cats.get("BODY")
-    if body_xz and body_xz in existing:
-        bsrc = doc.source(body_xz)
-        if bsrc.tag == "CWarpDeformerSource" and len(doc.forms(bsrc)) == 1:
-            bf0 = default_form(doc, bsrc)
-            base_pts = points(doc, bf0)
-            x_min, x_max = float(base_pts[:, 0].min()), float(base_pts[:, 0].max())
-            y_min, y_max = float(base_pts[:, 1].min()), float(base_pts[:, 1].max())
-            cx = 0.5 * (x_min + x_max)
-            span_x = max(x_max - x_min, 1e-3)
-            span_y = max(y_max - y_min, 1e-3)
-            w_top = np.clip((y_max - base_pts[:, 1]) / span_y, 0.0, 1.0)
-            nx = (base_pts[:, 0] - cx) / (0.5 * span_x)
-            cells = []
-            for bx, bz in itertools.product([-10.0, 0.0, 10.0], [-10.0, 0.0, 10.0]):
-                theta = math.radians(bz * 0.22)  # ±2.2 deg within LAYER ±3 deg policy
-                pivot = np.array([cx, y_max])
-                rot = np.array([[math.cos(theta), math.sin(theta)], [-math.sin(theta), math.cos(theta)]])
-                rotated = (base_pts - pivot) @ rot + pivot
-                moved = base_pts + (rotated - base_pts) * w_top[:, None]
-                # Subtle yaw horizontal shift + near/far torso perspective (±3 deg)
-                yaw = bx / 10.0
-                moved[:, 0] += yaw * span_x * 0.032 * w_top
-                moved[:, 1] += yaw * nx * span_y * 0.008 * w_top
-                cells.append({
-                    "parameters": {"ParamBodyAngleX": bx, "ParamBodyAngleZ": bz},
-                    "template_parameters": {},
-                    "positions": moved.tolist(),
-                })
-            doc.apply({
-                "op": "set_keyform_grid",
-                "target": body_xz,
-                "space": "parent_local",
-                "keys": {"ParamBodyAngleX": [-10.0, 0.0, 10.0], "ParamBodyAngleZ": [-10.0, 0.0, 10.0]},
-                "forms": cells,
-            })
-            changed.append(f"body_xz:{body_xz}")
-
-    # 4b. Body Y on UPPER_BODY_Y (within LAYER ±2 deg policy, anchored at waist)
-    body_y = cats.get("UPPER_BODY_Y")
-    if body_y and body_y in existing:
-        ysrc = doc.source(body_y)
-        if ysrc.tag == "CWarpDeformerSource" and len(doc.forms(ysrc)) == 1:
-            yf0 = default_form(doc, ysrc)
-            base_pts = points(doc, yf0)
-            y_min, y_max = float(base_pts[:, 1].min()), float(base_pts[:, 1].max())
-            span_y = max(y_max - y_min, 1e-3)
-            w_top = np.clip((y_max - base_pts[:, 1]) / span_y, 0.0, 1.0)
-            cells = []
-            for by in (-10.0, 0.0, 10.0):
-                moved = base_pts.copy()
-                moved[:, 1] -= (by / 10.0) * span_y * 0.016 * w_top
-                cells.append({
-                    "parameters": {"ParamBodyAngleY": by},
-                    "template_parameters": {},
-                    "positions": moved.tolist(),
-                })
-            doc.apply({
-                "op": "set_keyform_grid",
-                "target": body_y,
-                "space": "parent_local",
-                "keys": {"ParamBodyAngleY": [-10.0, 0.0, 10.0]},
-                "forms": cells,
-            })
-            changed.append(f"body_y:{body_y}")
-
-    # 4c. Breathing on BREATH deformer (gentle chest rise & inhale expansion)
-    breath_w = cats.get("BREATH")
-    if breath_w and breath_w in existing:
-        rsrc = doc.source(breath_w)
-        if rsrc.tag == "CWarpDeformerSource" and len(doc.forms(rsrc)) == 1:
-            rf0 = default_form(doc, rsrc)
-            base_pts = points(doc, rf0)
-            x_min, x_max = float(base_pts[:, 0].min()), float(base_pts[:, 0].max())
-            y_min, y_max = float(base_pts[:, 1].min()), float(base_pts[:, 1].max())
-            cx = 0.5 * (x_min + x_max)
-            span_x = max(x_max - x_min, 1e-3)
-            span_y = max(y_max - y_min, 1e-3)
-            w_top = np.clip((y_max - base_pts[:, 1]) / span_y, 0.0, 1.0)
-            w_chest = np.sin(np.pi * np.clip((base_pts[:, 1] - y_min) / span_y, 0.0, 1.0))
-            cells = []
-            for br in (0.0, 1.0):
-                moved = base_pts.copy()
-                moved[:, 1] -= br * span_y * 0.014 * w_top
-                moved[:, 0] += br * (base_pts[:, 0] - cx) * 0.012 * w_chest
-                cells.append({
-                    "parameters": {"ParamBreath": br},
-                    "template_parameters": {},
-                    "positions": moved.tolist(),
-                })
-            doc.apply({
-                "op": "set_keyform_grid",
-                "target": breath_w,
-                "space": "parent_local",
-                "keys": {"ParamBreath": [0.0, 1.0]},
-                "forms": cells,
-            })
-            changed.append(f"breath:{breath_w}")
+    # 4. Full-body standing kinematics & 2-bone leg IK (UPPER_BODY + LOWER_BODY coordinated via shared pelvis solver)
+    #    Synthesized from tsunehimatoi/psd2live (BodyStance) + lTwTlol/Auto_Vtb_beta (Gaussian chest breath).
+    from bind_body_stance import apply_full_body_stance
+    body_changed = apply_full_body_stance(doc, existing, cats, ensure_parameter, default_form, log_fn=log_fn)
+    changed.extend(body_changed)
 
     # 5. DSH-grade secondary hair & cloth sway keyforms (pinned roots, smooth tips) + native physics3.json
     ensure_parameter(doc, "ParamHairFront", "髪揺れ 前", -1.0, 1.0, 0.0)
@@ -1245,6 +1416,12 @@ def _add_headwear_body_gaze_controls(
             eye_y = float(0.5 * (e_xy[:, 1].min() + e_xy[:, 1].max()))
             break
 
+    # Resolution-adaptive amplitudes proportional to face_w (refined VTuber proportions, no overswing!)
+    front_amp = 0.055 * face_w
+    side_amp = 0.115 * face_w
+    back_amp = 0.19 * face_w
+    cloth_amp = 0.08 * face_w
+
     hair_bound = []
     for hid in ("Native_hair_front", "Native_hair_back"):
         if hid not in existing:
@@ -1263,14 +1440,17 @@ def _add_headwear_body_gaze_controls(
         y_top, y_bot = float(y.min()), float(y.max())
         x_span = max(float(x.max() - x.min()), 1.0)
         if hid == "Native_hair_front":
-            root = y_top + 0.25 * max(eye_y - y_top, 10.0)
-            front_w = attach_smooth((y - root) / max(eye_y - root, 10.0)) * (1.0 - attach_smooth((y - (eye_y + 0.08 * face_w)) / max(0.32 * face_w, 10.0))) * np.exp(-((x - face_cx) / max(0.42 * face_w, 10.0)) ** 4)
-            side_w = attach_smooth((np.abs(x - face_cx) - 0.25 * face_w) / max(0.40 * face_w, 10.0)) * attach_smooth((y - eye_y) / max(0.85 * (y_bot - eye_y), 15.0))
+            root = y_top + 0.22 * max(eye_y - y_top, 10.0)
+            v_all = np.clip((y - root) / max(y_bot - root, 15.0), 0.0, 1.0)
+            v_front = np.clip((y - root) / max(eye_y + 0.12 * face_w - root, 10.0), 0.0, 1.0)
+            front_w = (v_front ** 2.0) * (1.0 - attach_smooth((y - (eye_y + 0.14 * face_w)) / max(0.35 * face_w, 10.0))) * np.exp(-((x - face_cx) / max(0.45 * face_w, 10.0)) ** 4)
+            # Smoothly carry ALL lower front/side locks all the way to y_bot (never pinning lower tips!)
+            side_w = attach_smooth((np.abs(x - face_cx) - 0.16 * face_w) / max(0.32 * face_w, 10.0)) * (v_all ** 1.8)
             keys = {"ParamHairFront": [-1.0, 0.0, 1.0], "ParamHairSide": [-1.0, 0.0, 1.0]}
             cells = []
             for a, z in itertools.product([-1.0, 0.0, 1.0], repeat=2):
-                dx = 3.5 * a * front_w + 9.0 * z * side_w
-                dy = 0.12 * 3.5 * a * front_w + 0.12 * 9.0 * z * side_w * np.sign(x - face_cx)
+                dx = front_amp * a * (front_w + 0.25 * side_w) + side_amp * z * side_w
+                dy = -(0.16 * front_amp * (a * a) * front_w + 0.15 * side_amp * (z * z) * side_w)
                 delta = np.c_[dx, dy]
                 cells.append({
                     "parameters": {"ParamHairFront": a, "ParamHairSide": z},
@@ -1278,14 +1458,16 @@ def _add_headwear_body_gaze_controls(
                     "positions": (rest_xy + delta @ mapping[:2]).tolist(),
                 })
         else:
-            root = max(eye_y, y_top + 0.15 * max(y_bot - y_top, 10.0))
-            back_w = attach_smooth((y - root) / max(y_bot - root, 15.0))
-            side_w = attach_smooth((np.abs(x - face_cx) - 0.35 * face_w) / max(0.55 * x_span, 15.0)) * back_w
+            root = max(eye_y - 0.10 * face_w, y_top + 0.14 * max(y_bot - y_top, 10.0))
+            v_back = np.clip((y - root) / max(y_bot - root, 15.0), 0.0, 1.0)
+            # Smooth monotonic weight from crown (0) to tips (1) so lower tips swing freely with zero pinning
+            back_w = (v_back ** 1.85)
+            side_w = attach_smooth((np.abs(x - face_cx) - 0.25 * face_w) / max(0.45 * x_span, 15.0)) * (v_back ** 1.7)
             keys = {"ParamHairBack": [-1.0, 0.0, 1.0], "ParamHairSide": [-1.0, 0.0, 1.0]}
             cells = []
             for a, z in itertools.product([-1.0, 0.0, 1.0], repeat=2):
-                dx = 14.0 * a * back_w + 0.65 * 9.0 * z * side_w
-                dy = 0.10 * 14.0 * a * back_w * np.sign(x - face_cx)
+                dx = back_amp * a * back_w + 0.35 * side_amp * z * side_w
+                dy = -(0.15 * back_amp * (a * a) * back_w + 0.10 * side_amp * (z * z) * side_w)
                 delta = np.c_[dx, dy]
                 cells.append({
                     "parameters": {"ParamHairBack": a, "ParamHairSide": z},
@@ -1302,7 +1484,7 @@ def _add_headwear_body_gaze_controls(
         hair_bound.append(hid)
         changed.append(f"hair_sway:{hid}")
 
-    # Subtle skirt/bottomwear sway on ParamClothSway (waist pinned, hem sways ±5.5px)
+    # Resolution-adaptive skirt/bottomwear sway on ParamClothSway (waist pinned, hem sways smoothly)
     cloth_bound = False
     for cid in ("Native_bottomwear", "Native_skirt_front", "Native_skirt_back"):
         if cid not in existing:
@@ -1319,11 +1501,12 @@ def _add_headwear_body_gaze_controls(
             continue
         y = src_xy[:, 1]
         y_top, y_bot = float(y.min()), float(y.max())
-        hem_w = attach_smooth((y - (y_top + 0.15 * max(y_bot - y_top, 10.0))) / max(0.85 * (y_bot - y_top), 10.0))
+        v_hem = np.clip((y - (y_top + 0.14 * max(y_bot - y_top, 10.0))) / max(0.86 * (y_bot - y_top), 10.0), 0.0, 1.0)
+        hem_w = v_hem ** 2.0
         cells = []
         for cs in (-1.0, 0.0, 1.0):
-            dx = 5.5 * cs * hem_w
-            dy = -0.8 * abs(cs) * hem_w
+            dx = cloth_amp * cs * hem_w
+            dy = -0.18 * cloth_amp * (cs * cs) * hem_w
             delta = np.c_[dx, dy]
             cells.append({
                 "parameters": {"ParamClothSway": cs},
@@ -1437,31 +1620,93 @@ def _add_headwear_body_gaze_controls(
     if rc != 0:
         raise RuntimeError(f"Saving controls CMO3 failed: {tail}")
 
-    # Import validated native Cubism physics3.json (hair pendulums + cloth breath sway)
+    # Import validated native Cubism physics3.json:
+    # Multi-segment under-damped pendulum chains modeled on Live2D Official Hiyori + Auto_Vtb_beta
+    # so shaking/turning the head whips hair tips and produces lingering damped oscillation after stopping!
     if hair_bound or cloth_bound:
-        phys_data = build_hair_physics({"physics_scales": [1.8, 2.2, 2.6]})
-        if cloth_bound:
-            cloth_group = {
-                "Id": "ClothSway1",
-                "Input": [
-                    {"Source": {"Target": "Parameter", "Id": "ParamBreath"}, "Weight": 55, "Type": "Y", "Reflect": False},
-                    {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleZ"}, "Weight": 45, "Type": "Angle", "Reflect": False},
-                ],
-                "Output": [
-                    {"Destination": {"Target": "Parameter", "Id": "ParamClothSway"}, "VertexIndex": 1, "Scale": 2.0, "Weight": 100, "Type": "Angle", "Reflect": False},
-                ],
+        def _p_group(gid: str, param_id: str, inputs: list[dict], verts: list[tuple[float, float, float, float, float]],
+                     out_vidx: int, scale: float, pos_max: float = 10.0, ang_max: float = 15.0) -> dict:
+            return {
+                "Id": gid,
+                "Input": inputs,
+                "Output": [{
+                    "Destination": {"Target": "Parameter", "Id": param_id},
+                    "VertexIndex": out_vidx,
+                    "Scale": scale,
+                    "Weight": 100,
+                    "Type": "Angle",
+                    "Reflect": False,
+                }],
                 "Vertices": [
-                    {"Position": {"X": 0, "Y": 0}, "Mobility": 0, "Delay": 0, "Acceleration": 0, "Radius": 0},
-                    {"Position": {"X": 0, "Y": 12}, "Mobility": 0.9, "Delay": 0.95, "Acceleration": 0.85, "Radius": 12},
+                    {"Position": {"X": 0, "Y": y}, "Mobility": mob, "Delay": dly, "Acceleration": acc, "Radius": rad}
+                    for (y, mob, dly, acc, rad) in verts
                 ],
-                "Normalization": {kind: {"Minimum": -10, "Default": 0, "Maximum": 10} for kind in ("Position", "Angle")},
+                "Normalization": {
+                    "Position": {"Minimum": -pos_max, "Default": 0, "Maximum": pos_max},
+                    "Angle": {"Minimum": -ang_max, "Default": 0, "Maximum": ang_max},
+                },
             }
-            phys_data["PhysicsSettings"].append(cloth_group)
-            phys_data["Meta"]["PhysicsSettingCount"] = len(phys_data["PhysicsSettings"])
-            phys_data["Meta"]["TotalInputCount"] = sum(len(g["Input"]) for g in phys_data["PhysicsSettings"])
-            phys_data["Meta"]["TotalOutputCount"] = sum(len(g["Output"]) for g in phys_data["PhysicsSettings"])
-            phys_data["Meta"]["VertexCount"] = sum(len(g["Vertices"]) for g in phys_data["PhysicsSettings"])
-            phys_data["Meta"]["PhysicsDictionary"].append({"Id": "ClothSway1", "Name": "ParamClothSway"})
+
+        # Emphasize horizontal inertia (X) over steady-state tilt (Angle) so holding a head tilt
+        # does not counter-pin the hair tips in space, while shaking whips the hair naturally!
+        hair_inputs_front = [
+            {"Source": {"Target": "Parameter", "Id": "ParamAngleX"}, "Weight": 65, "Type": "X", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamAngleZ"}, "Weight": 22, "Type": "Angle", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleX"}, "Weight": 30, "Type": "X", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleZ"}, "Weight": 12, "Type": "Angle", "Reflect": False},
+        ]
+        hair_inputs_back = [
+            {"Source": {"Target": "Parameter", "Id": "ParamAngleX"}, "Weight": 68, "Type": "X", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamAngleZ"}, "Weight": 24, "Type": "Angle", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleX"}, "Weight": 35, "Type": "X", "Reflect": False},
+            {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleZ"}, "Weight": 14, "Type": "Angle", "Reflect": False},
+        ]
+        # Stable multi-node damping (Acceleration <= 0.95, Mobility 0.87-0.91) so energy strictly
+        # decays after stopping: crisp 1.5-2.5 damped bounces settling smoothly in ~0.8-1.2s!
+        settings = [
+            _p_group(
+                "HairFront1", "ParamHairFront", hair_inputs_front,
+                verts=[(0, 1.0, 1.0, 1.0, 0), (5, 0.88, 0.82, 0.94, 5), (11, 0.87, 0.84, 0.92, 6)],
+                out_vidx=2, scale=1.55, ang_max=12.0,
+            ),
+            _p_group(
+                "HairSide1", "ParamHairSide", hair_inputs_back,
+                verts=[(0, 1.0, 1.0, 1.0, 0), (7, 0.90, 0.86, 0.92, 7), (15, 0.89, 0.88, 0.90, 8)],
+                out_vidx=2, scale=1.65, ang_max=15.0,
+            ),
+            _p_group(
+                "HairBack1", "ParamHairBack", hair_inputs_back,
+                verts=[(0, 1.0, 1.0, 1.0, 0), (9, 0.915, 0.86, 0.90, 9), (20, 0.905, 0.88, 0.88, 11)],
+                out_vidx=2, scale=1.75, ang_max=18.0,
+            ),
+        ]
+        if cloth_bound:
+            settings.append(_p_group(
+                "ClothSway1", "ParamClothSway",
+                inputs=[
+                    {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleX"}, "Weight": 50, "Type": "X", "Reflect": False},
+                    {"Source": {"Target": "Parameter", "Id": "ParamBodyAngleZ"}, "Weight": 25, "Type": "Angle", "Reflect": False},
+                    {"Source": {"Target": "Parameter", "Id": "ParamBreath"}, "Weight": 25, "Type": "Y", "Reflect": False},
+                ],
+                verts=[(0, 1.0, 1.0, 1.0, 0), (8, 0.88, 0.88, 0.86, 8), (18, 0.87, 0.90, 0.84, 10)],
+                out_vidx=2, scale=1.6, ang_max=12.0,
+            ))
+
+        phys_data = {
+            "Version": 3,
+            "Meta": {
+                "PhysicsSettingCount": len(settings),
+                "TotalInputCount": sum(len(g["Input"]) for g in settings),
+                "TotalOutputCount": sum(len(g["Output"]) for g in settings),
+                "VertexCount": sum(len(g["Vertices"]) for g in settings),
+                "Fps": 60,
+                "EffectiveForces": {"Gravity": {"X": 0, "Y": -1}, "Wind": {"X": 0, "Y": 0}},
+                "PhysicsDictionary": [
+                    {"Id": g["Id"], "Name": g["Output"][0]["Destination"]["Id"]} for g in settings
+                ],
+            },
+            "PhysicsSettings": settings,
+        }
 
         phys_json = out_cmo3.parent / "auto_hair_cloth.physics3.json"
         phys_json.write_text(json.dumps(phys_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

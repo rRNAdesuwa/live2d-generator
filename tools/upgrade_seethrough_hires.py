@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -227,7 +228,7 @@ def main() -> int:
     ap.add_argument("--out-qwen-dir", type=Path, required=True, help="Destination high-res qwen dir")
     ap.add_argument("--canvas-size", type=int, default=3840, choices=[2560, 3840])
     ap.add_argument("--esrgan-weights", type=Path, default=DEFAULT_ESRGAN)
-    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--device", default=os.environ.get("LIVE2D_HIRES_DEVICE", "cpu"))
     ap.add_argument("--no-sr", action="store_true", help="Use pure Lanczos RGB+A instead of RealESRGAN")
     args = ap.parse_args()
 
@@ -252,6 +253,33 @@ def main() -> int:
     if not args.no_sr and args.esrgan_weights.is_file():
         net, dtype = load_esrgan(args.esrgan_weights, device=args.device)
 
+    # Fallback: if ANY Group 1 head layer (e.g. eyewhite, headwear, eyebrow) came out empty in
+    # raw_head/*.png, first check extra_headwear_dir/raw_head, then upscale from base 1280 src_qwen_dir!
+    head_fallbacks: dict[str, str] = {}
+    for tag in HEAD_TAGS:
+        if placed.get(tag, 0) >= 16:
+            continue
+        if args.extra_headwear_dir and (args.extra_headwear_dir / "raw_head" / f"{tag}.png").is_file():
+            extra_p = place_native_head(
+                args.extra_headwear_dir / "raw_head",
+                args.extra_headwear_dir / "execution-receipt.json",
+                args.out_qwen_dir,
+                args.canvas_size,
+                tags=(tag,),
+            )
+            if extra_p.get(tag, 0) >= 16:
+                placed.update(extra_p)
+                head_fallbacks[tag] = f"extra_raw_head:{args.extra_headwear_dir.name}"
+                continue
+        sp = args.src_qwen_dir / f"{tag}.png"
+        if sp.is_file():
+            s_px = int((np.asarray(Image.open(sp).convert("RGBA"))[..., 3] > 16).sum())
+            if s_px >= 16:
+                up = upscale_layer(sp, args.canvas_size, net=net, dtype=dtype, device=args.device)
+                up.save(args.out_qwen_dir / f"{tag}.png")
+                placed[tag] = int((np.asarray(up)[..., 3] > 16).sum())
+                head_fallbacks[tag] = "upscaled_base_1280"
+
     for tag in GROUP0_TAGS:
         sp = args.src_qwen_dir / f"{tag}.png"
         if not sp.is_file():
@@ -269,7 +297,7 @@ def main() -> int:
         if args.device.startswith("cuda"):
             torch.cuda.empty_cache()
 
-    print(json.dumps({"ok": True, "canvas_size": args.canvas_size, "native_head_placed": placed}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "canvas_size": args.canvas_size, "native_head_placed": placed, "head_fallbacks": head_fallbacks}, ensure_ascii=False))
     return 0
 
 

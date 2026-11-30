@@ -220,7 +220,7 @@ canvas#view:active { cursor: grabbing; }
             </div>
           </div>
           <div class="toggle-row" style="margin-top:6px;">
-            <label><input id="chkHfZeroGpu" type="checkbox"> 使用 HF Space 远端 GPU（默认走本机 GPU，防止误耗 ZeroGPU 额度）</label>
+            <label><input id="chkHfZeroGpu" type="checkbox" checked> 使用 HF 专享 L40S GPU（默认推荐，严禁 ZeroGPU，推完自动暂停）</label>
           </div>
         </div>
 
@@ -244,10 +244,10 @@ canvas#view:active { cursor: grabbing; }
           <div class="row">
             <label>输出画幅</label>
             <select id="selCanvas">
-              <option value="">自动估算（推荐图生图）</option>
+              <option value="">自动估算 Ultra-HD（~326万像素，推荐）</option>
+              <option value="1376x2368">1376 × 2368（最高画质 1792 竖版全身）</option>
+              <option value="1152x2016">1152 × 2016（高清 1536 竖版全身）</option>
               <option value="960x1664">960 × 1664（标准竖版全身）</option>
-              <option value="1024x1536">1024 × 1536（2:3 竖版）</option>
-              <option value="1024x1024">1024 × 1024（方形半身）</option>
             </select>
           </div>
           <button id="btnStartGen" class="btn primary" style="width:100%;padding:9px;font-size:13px;">🚀 创建项目并开始生图</button>
@@ -1209,9 +1209,9 @@ async function initPreview() {
           addParam('ParamAngleX', mx * 28.0);
           addParam('ParamAngleY', my * 20.0);
           addParam('ParamAngleZ', mx * my * -10.0 - mx * 4.5);
-          addParam('ParamBodyAngleX', mx * 6.5);
-          addParam('ParamBodyAngleY', my * 4.0);
-          addParam('ParamBodyAngleZ', -mx * 2.8);
+          addParam('ParamBodyAngleX', mx * 8.5);
+          addParam('ParamBodyAngleY', my * 7.0);
+          addParam('ParamBodyAngleZ', -mx * 5.0);
         }
         const effGazeX = clamp(state.gaze[0] + mx * 0.95, -1, 1);
         const effGazeY = clamp(state.gaze[1] + my * 0.95, -1, 1);

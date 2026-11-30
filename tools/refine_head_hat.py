@@ -255,7 +255,11 @@ def run_hf(source: Path, out: Path, box: list[int], prompt: str,
     ]
     if retry:
         cmd.append("--retry")
-    proc = subprocess.run(cmd, cwd=ROOT)
+    sys.path.insert(0, str(ROOT / "tools"))
+    from hf_l40s_manager import SEETHROUGH_SPACE_ID, hf_l40s_session
+    keep_warm = os.environ.get("LIVE2D_HF_KEEP_WARM", "").strip().lower() in ("1", "true", "yes")
+    with hf_l40s_session(SEETHROUGH_SPACE_ID, auto_pause=not keep_warm, log_fn=lambda m: print(m, flush=True)):
+        proc = subprocess.run(cmd, cwd=ROOT)
     if proc.returncode != 0:
         raise SystemExit(f"HF refine_head failed with exit code {proc.returncode}")
     with zipfile.ZipFile(archive) as zf:

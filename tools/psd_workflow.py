@@ -92,7 +92,7 @@ def resolution_prompt(width,height):
     return (f"所有输出统一画幅：宽{width}像素、高{height}像素（{width}x{height}），与本批其他差分完全一致；"
             "不得改变画幅比例，不得缩放或移动角色在画幅中的位置与大小。")
 
-MAX_CANVAS_AREA_PIXELS = 1600000
+MAX_CANVAS_AREA_PIXELS = 3260000
 CANVAS_MARGIN = 1.06
 
 def _m32(value):
@@ -131,7 +131,7 @@ def estimate_canvas(source):
         else: groups.append(list(view))
     x0,y0,x1,y1=groups[0]  # leftmost detected view is the front view
     width=(x1-x0)*step; height=(y1-y0)*step
-    area_scale=min(1.0,(MAX_CANVAS_AREA_PIXELS/(width*height*CANVAS_MARGIN*CANVAS_MARGIN))**0.5)
+    area_scale=min(3.0,(MAX_CANVAS_AREA_PIXELS/(width*height*CANVAS_MARGIN*CANVAS_MARGIN))**0.5)
     canvas=[_m32(width*CANVAS_MARGIN*area_scale),_m32(height*CANVAS_MARGIN*area_scale)]
     evidence={'input_size':list(image.size),'foreground_mask':mask,'downsample_step':step,
               'detected_views_px':[[v[0]*step,v[1]*step,v[2]*step,v[3]*step] for v in groups],
@@ -234,10 +234,10 @@ def generation_jobs(policy, common, grid, states):
 
 def parse_canvas_arg(spec):
     if not spec:
-        return [960, 1664]
+        return [1376, 2368]
     m = re.fullmatch(r'(\d+)\s*[xX×,]\s*(\d+)', str(spec).strip())
     if not m:
-        raise ValueError('Canvas must look like 960x1664')
+        raise ValueError('Canvas must look like 1376x2368')
     w, h = _m32(int(m.group(1))), _m32(int(m.group(2)))
     return [w, h]
 
@@ -329,7 +329,7 @@ def new_run(
         width, height = canvas_size
         original = ImageOps.exif_transpose(Image.open(source)).convert('RGBA')
         ref = original.crop(tuple(canvas_evidence['front_view_bbox_px']))
-        ref.thumbnail((int(width * 0.92), int(height * 0.92)), Image.Resampling.LANCZOS)
+        ref = ImageOps.contain(ref, (int(width * 0.92), int(height * 0.92)), method=Image.Resampling.LANCZOS)
         canvas = Image.new('RGBA', (width, height), 'white')
         canvas.alpha_composite(ref, ((width - ref.width) // 2, (height - ref.height) // 2))
         buffer = BytesIO()
@@ -563,15 +563,16 @@ def revise_image(runpath, variant='base_open', notes='', *, prefix='', append=''
     }, ensure_ascii=False))
     return draft
 def _use_hf_zerogpu(stage):
+    """Default to HF dedicated 1x L40S (`hf_l40s`, strictly no ZeroGPU) unless explicitly set to `local`."""
     backend = os.getenv('LIVE2D_HF_BACKEND', '').strip().lower()
     if backend in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false'):
         return False
-    if backend in ('zerogpu', 'gradio', 'hf', 'hf-space'):
+    if backend in ('', 'hf_l40s', 'l40s', 'l40sx1', 'hf', 'gradio', 'hf-space', 'zerogpu'):
         return True
     env_key = 'LIVE2D_HF_QWEN_SPACE' if stage == 'qwen' else 'LIVE2D_HF_SEETHROUGH_SPACE'
     if os.getenv(env_key, '').strip():
         return True
-    return False
+    return True
 
 
 def _max_attempts_limit(plan):

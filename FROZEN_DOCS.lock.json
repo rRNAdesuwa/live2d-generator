@@ -1,28 +1,28 @@
 {
     "schema":  "live2d-frozen-docs/1",
-    "locked_at":  "2026-11-30 01:31:58 +09:00",
+    "locked_at":  "2026-11-30 19:14:38 +09:00",
     "owner":  "user",
     "agent_permission":  "read-only",
     "files":  [
                   {
                       "file":  "AGENTS.md",
-                      "sha256":  "117fd4af1da18dadfb4e592bed46933c750dd6807fbfdc9d39603bbb078cbde3",
-                      "bytes":  17841
+                      "sha256":  "833c704236d6d39feb8beda86451f69799af7078870a27b537f0c06621d34295",
+                      "bytes":  20127
                   },
                   {
                       "file":  "TOOL.md",
-                      "sha256":  "cdb607458b28506cfd4497b89459915527753945ce4f34e03de168b98f5b75a1",
-                      "bytes":  50212
+                      "sha256":  "f153a03e0acb65b9e4ea785c25bc09dc0ee1dcad72526cb9f4fdd7afdcdcaa3f",
+                      "bytes":  55673
                   },
                   {
                       "file":  "LAYER.md",
-                      "sha256":  "470a42e0c0848c191c6efdaac90a6f45456a4f5d5747af5316b2cec464346eeb",
-                      "bytes":  29070
+                      "sha256":  "1072b4477054a75e0fec63dfe7639ffdd1c47c61b04d3ca2ddad06df39d73839",
+                      "bytes":  33566
                   },
                   {
                       "file":  "RIGGING.md",
-                      "sha256":  "d5fc913e9139e4ff30651cb6cb93ac0e313597492eec2a099a929e03f6ed5af2",
-                      "bytes":  61721
+                      "sha256":  "3e1d4a394a542477774245522acac4e95afe5c055a1b32b3489d4b4014759d5e",
+                      "bytes":  65607
                   }
               ]
 }

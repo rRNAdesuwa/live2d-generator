@@ -1,6 +1,6 @@
 # 工具与操作
 
-版本：2026-11-20。本文件管工具入口，流程分别见LAYER、RIGGING。相对路径从本次项目根目录解析。本文主项目的安装示例位于 `E:\work\Programming\live2D generator`，独立绑定测试使用分配给该次会话的目录。
+版本：2026-11-30。本文件管工具入口，流程分别见LAYER、RIGGING。相对路径从本次项目根目录解析。本文主项目的安装示例位于 `E:\work\Programming\live2D generator`，独立绑定测试使用分配给该次会话的目录。
 
 ## 1. 校验与用户手动冻结
 
@@ -67,20 +67,23 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 
 ## 3. 立绘生图后端（小白默认 Qwen / 自定义本地与 HF 任意模型）
 
-- **面向小白用户的默认模式（零配置，单图 → Live2D）**：直接执行 `psd_workflow.py new --input '<单图>' --project <名>`（默认 `--gen-mode default --provider qwen-default`），自动沿用内置 Qwen 正面化（HF ZeroGPU 或本机 ComfyUI）。
+- **面向小白用户的默认模式（零配置、最高画质，单图 → Ultra-4K Live2D）**：直接执行 `psd_workflow.py new --input '<单图>' --project <名>`（默认 `--gen-mode default --provider qwen-default`），画幅默认按 `MAX_CANVAS_AREA_PIXELS = 3,260,000`（1792 档，竖版推荐 `1376×2368`，`ImageOps.contain` 等比满幅铺满参考图）估算，并默认路由到 **HF 专享 `1x NVIDIA L40S` (`l40sx1`)**（严禁 ZeroGPU）。
 - **自定义模型与多生成模式（`tools/custom_image_gen.py`，配置示例 `config/gen_providers.example.json`）**：
-  - 支持 `--gen-mode default | img2img | text2img | direct`：`img2img` 为任意模型图生图，`text2img` 为免参考图自行设计角色（传 `--design-prompt` / `--design-prompt-file` 与可选 `--canvas 960x1664`），`direct` 直接导入用户已备正面立绘跳过生图进入 SeeThrough。
+  - 支持 `--gen-mode default | img2img | text2img | direct`：`img2img` 为任意模型图生图，`text2img` 为免参考图自行设计角色（传 `--design-prompt` / `--design-prompt-file` 与可选 `--canvas 1376x2368`），`direct` 直接导入用户已备正面立绘跳过生图进入 SeeThrough。
   - 支持 `--provider` / `--provider-config`（或环境变量 `LIVE2D_GEN_PROVIDER` / `LIVE2D_GEN_CONFIG`）接入任意本机或 HuggingFace 模型：`qwen-default`、`hf-gradio`（任意 HF Space）、`hf-inference`（任意 HF Hub 模型）、`local-diffusers`（任意本机 Diffusers 权重）、`comfyui`（任意自定义 ComfyUI API 工作流 JSON）、`openai-compat`（任意 OpenAI 兼容图像接口）、`custom-cmd`（任意本机脚本）。
   - 移除硬编码的 2 次调用封顶：默认 `--max-attempts 0` 不设硬拦截；需要限制预算时可显式传 `--max-attempts N` 或环境变量 `LIVE2D_MAX_GEN_ATTEMPTS=N`。`psd_workflow.py generate` 与 `psd_workflow.py qwen` 为同义子命令。
   - **自定义模式生图拦截与修图循环**：自定义模式（`--gen-mode img2img|text2img|direct` 或自定义 `--provider`）自动写入 `require_user_approval: true`，`split` 在未获用户明确放行前会硬拦截；用户满意后运行 `psd_workflow.py approve-image --run '<项目>' --variant base_open --notes '用户确认通过'` 放行进入拆层；需继续修图时运行 `psd_workflow.py revise-image --run '<项目>' --variant base_open --notes '<修改意见>' --prefix '<补充提示词>'`（自动保留旧版并递增 `attempt` 后再跑 `generate`）。小白默认模式保持 `require_user_approval: false` 不额外打断。
 - 默认内置 Qwen 本机环境：.local/comfy-qwen21-env/Scripts/python.exe；源码：vendor/ComfyUI_qwen21_restored；服务：http://127.0.0.1:47844。旧E:\work\Programming\image入口已淘汰。
 - 默认内置 Qwen 权重：models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors、models/text_encoders/qwen3vl_8b_w4a8.safetensors、models/vae/qwen_image_2.1_vae_bf16.safetensors；版本依据config机器锁，不重新下载。
 - 仅在用户明确授权生产立绘或差分时调用生图后端。
-- **Hugging Face ZeroGPU 直连入口**：图像生成与拆分走默认 HF Space 时，设置 `$env:LIVE2D_HF_BACKEND = 'zerogpu'` 后可直接运行项目 `01_generate_base.py` / `03_split.py`（自动路由到两个私有 Gradio ZeroGPU Space），或直接运行：
-  - `& $taskPython -B tools/hf_gradio_stage.py base --project '<项目目录>'`
-  - `& $taskPython -B tools/hf_gradio_stage.py split --project '<项目目录>'`
-  - 帽子/大头饰默认拆层被裁切时，运行 `& $taskPython -B tools/refine_head_hat.py --input '<通过的qwen.png>' --output '<项目.../head_refine/hat_01>' --crop 'x0,y0,x1,y1' --headwear-prompt 'headwear, <英文帽型描述>' --backend hf --split-lining`（走 SeeThrough Space 的 `/refine_head` 端点；本机 GPU 则用 `--backend local`，默认 `--infer-resolution 768` 防 16GB 显存溢出、输出仍精确仿射对齐 1280 全身画布）。
-  禁止在已知使用 HF ZeroGPU 时再手写 `_diag_hf.py` 探测 ComfyUI Docker 接口或另写 `01_generate_base_hf.py`。
+- **Hugging Face 专享 `1x NVIDIA L40S` (`l40sx1`) 直连入口（默认开启，严禁 ZeroGPU）**：
+  - 默认 `LIVE2D_HF_BACKEND=hf_l40s`（仅显式设 `LIVE2D_HF_BACKEND=local` 时切回本机 GPU）。所有远端调用经 `tools/hf_l40s_manager.py` 的 `hf_l40s_session(...)` 自动将 Space 切至专享 `l40sx1`（带 `sleep_time=600` 兜底与断网重试），并在 `tools/hf_zerogpu.py` 提交前硬执行 `assert_not_zerogpu()` 拒绝 `zero-a10g`。
+  - 推理完成（含异常 `finally`）后**立即调用 `pause_space_now()` 暂停 Space**，保证空闲计费为 \$0。同 Space 连续两步（如 `split` → `/refine_head`）可临时设 `LIVE2D_HF_KEEP_WARM=1` 复用单次冷启动，第二步结束即刻暂停。
+  - Qwen Space (`rrnadesu/live2d-qwen-zerogpu`) 与客户端均支持最高 `4,500,000 px`（默认 1792 档 `1376×2368` = `3.26M px`）。标准命令：
+    - `& $taskPython -B tools/hf_gradio_stage.py base --project '<项目目录>'`
+    - `& $taskPython -B tools/hf_gradio_stage.py split --project '<项目目录>'`
+    - 补拆头饰或提取未缩水原生 `1280×1280` `raw_head/*.png`：`& $taskPython -B tools/refine_head_hat.py --input '<通过的qwen.png>' --output '<项目.../head_refine/hat_01>' --crop 'x0,y0,x1,y1' --headwear-prompt '<无帽或完整时留空; 裁帽时填 headwear, 英文描述>' --backend hf`（宽檐深帽加 `--split-lining`）。
+  - 禁止手写 `_diag_hf.py` 探测 ComfyUI Docker 接口或绕开 `hf_l40s_manager.py` 直接在 ZeroGPU 上跑图。
 - 本机 ComfyUI 启动前先检查已有服务；健康同项目服务复用。启动入口：scripts/start-local-services.ps1 -Service Comfy -ComfyPython '<上面的Python绝对路径>' -ComfySource '<上面的源码绝对路径>'，先加-CheckOnly检查。代理可使用可用PowerShell运行时；不要要求用户安装pwsh或更改执行策略。
 - 默认28步、cfg=1、euler/simple、seed42。按prompt_id查/history和history.outputs，不用文件名前缀、mtime或通配符收图；未知提交先查原请求，不重复提交。
 - 提示词真源是LAYER标记块；new读取后固定到raw/config/plan.json，提交用jobs[].prompt。*_prompt.txt是可读副本，不是提交源。旧项目不会随正文自动改词。
@@ -129,7 +132,13 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 ## 4. SeeThrough与PSD
 
 - 环境：.local/see-through-env/Scripts/python.exe，一律-B。源码vendor/see-through固定commit df019de5129d6c4b406587a14c3501669441a783；权重models/see-through/layerdiff和depth。
-- 03_split.py调用tools/run_seethrough.py，每图独立原生推理；新计划整套统一1280、30步、seed42、group_offload。头部须覆盖角耳饰；确需扩展crop则记录范围、逆变换与来源，不能悄悄回到裁切不全的旧入口。若原生 `face.png` 在额顶/太阳穴补色越界、超出 `front hair.png` 压盖在 `back hair.png` 上导致露头皮，运行 `& $taskPython -B tools/fix_face_scalp.py --face '<face.png>' --front-hair '<front hair.png>' --back-hair '<back hair.png>' --eyebrow '<eyebrow.png>' --eyewhite '<eyewhite.png>' --output '<face_trimmed.png>' --preview '<preview.png>'`，确认 `exposed_scalp_after_px == 0` 后再入 PSD。
+- 03_split.py调用tools/run_seethrough.py（或默认 HF 专享 `l40sx1` 的 `hf_gradio_stage.py split`），每图独立原生推理；新计划整套统一1280、30步、seed42、group_offload。头部须覆盖角耳饰；确需扩展crop则记录范围、逆变换与来源，不能悄悄回到裁切不全的旧入口。
+- **方案 1 Ultra-4K（`3840×3840`）默认画质升级（`tools/upgrade_seethrough_hires.py`）**：SeeThrough V3 Group 1 本身在 `1280×1280` 生成原生头部各层（`raw_head/*.png`，虹膜约 `520px` 宽），但原脚本缩回 1280 全身图会丢失约 90% 面部像素。完成 1280 全身拆层后，**默认执行两步无损升级**：
+  1. 复用已热的 HF `l40sx1` SeeThrough Space 调用 `/refine_head`（若无帽或原帽完整传 `--headwear-prompt ""` 防幻觉；戴帽裁切时传自定义 `crop` 与 `headwear_prompt`），保存未缩水的 `raw_head/*.png` 与 `execution-receipt.json`，**随后立即暂停 SeeThrough Space**；
+  2. 在本机**纯 CPU**（默认 `--device cpu`，严禁与本机训练任务争抢显存）执行 `& $taskPython -B tools/upgrade_seethrough_hires.py --src-qwen-dir '<1280/qwen>' --head-refine-dir '<hat_01>' --out-qwen-dir '<qwen_hires_3840>' --canvas-size 3840 --device cpu`：Group 1 头部各层由 `raw_head/*.png` 精确仿射直贴至 `3840×3840`（零超分无损原画质）；Group 0 身体/头发用 `models/upscalers/RealESRGAN_x4plus_anime_6B.pth` 对 Voronoi 色彩渗出 RGB 做 4× 超分，**Alpha 通道严格采用平滑 Lanczos 放大（严禁对 Alpha 做 RealESRGAN，防止 1-bit 锯齿硬边）**；伴随 `*_depth.png` 同步放大至 `3840×3840`。
+- 若原生 `face.png`（或在 `qwen_hires_3840/face.png`）在额顶/太阳穴补色越界、超出 `front hair.png` 压盖在 `back hair.png` 上导致露头皮，运行 `& $taskPython -B tools/fix_face_scalp.py --face '<face.png>' --front-hair '<front hair.png>' --back-hair '<back hair.png>' --eyebrow '<eyebrow.png>' --eyewhite '<eyewhite.png>' --output '<face_trimmed.png>' --preview '<preview.png>'`，确认 `exposed_scalp_after_px == 0` 后再入 PSD。
+- `tools/auto_rig_pipeline.py` 的 `build_psd_and_materials` 会自动优先采用 `qwen_hires_3840/`、同步在 3840 画布修剪头皮、按 `face_w` 比例生成肤色匹配单点鼻（`_make_dot_nose`）、通过 `tools/complete_iris_oval.py` 将上下平切的虹膜补齐为完整竖椭圆（100% 保留中立原像素，消除上下注视露平切线）、通过通用 `_split_wrap_layer_back_front` 按原生 Marigold 深度将环颈围巾/高领（无论位于 `neckwear` 还是并入 `topwear`）拆分为后缘 `< neck <` 前缘、并将鞋子严格置于腿袜前方并按需拆分为 `footwear_back < legwear < footwear`、自动清理头饰层漂浮背景幻觉杂块（`_clean_floating_bg_artifacts`）并写出 3840 PSD 与 `auto_materials.json`。
+- **立绘 4 格强制视觉质检（`studio_agent.py`）**：`base_open` 生成后必须输出 4 格高清特写（1. 带青色 0° 水平参考线的面部；2. 画面左手 4× 特写；3. 画面右手 4× 特写；4. 双脚与双鞋特写），逐项核验 `head_level`、`left_hand_fingers == 5`、`right_hand_fingers == 5`（4 指/6 指/糊团/误将围巾末端画成手套均硬退回）与 `feet_shoes_ok`（双鞋对称、鞋底水平齐平、脚踝过渡自然）。
 - 合法原生能力：训练语义生成、原生左右细分、depth/LaMa进一步细分。LaMa可在CPU执行原神经权重；这不等于cv2.inpaint或手绘填色。只处理阻碍使用的部件，先读原入口参数，不另写颜色裁切器冒充原生细分。
 - optimized/further_extr会贴回输入鼻嘴，不能作为合法拆层来源；raw、原生派生、通用库分别记来源类别。输入整图、中间head、src_img/src_head和预览不是可入PSD的独立层。
 - 04_export_psd.py调用tools/psd_workflow.py export；它实际重开PSD比对RGBA、坐标、顺序、可见性。不支持的原生细分先扩展来源注册，不能绕过门禁或假称已支持。最终PSD在output/psd/<项目>/export_NNN，processed保存指向交付的清单。
@@ -185,15 +194,20 @@ $taskPython = '.local/see-through-env/Scripts/python.exe'
 
 | 任务 | 已有工具（都在tools） |
 |---|---|
+| HF 专享 L40S 启停与严禁 ZeroGPU 守卫 | hf_l40s_manager.py、hf_gradio_stage.py、hf_zerogpu.py |
+| 方案 1 Ultra-4K (`3840×3840`) 原生头组升清与眼球椭圆补齐 | upgrade_seethrough_hires.py、refine_head_hat.py、fix_face_scalp.py、complete_iris_oval.py |
+| 全自动闭环绑定与 DeepSeek 视觉质检编排 | auto_rig_pipeline.py、studio_agent.py |
 | 导入PSD、网格、图集 | cubism_bootstrap.py、cubism_compact_mesh.py |
 | 文档/真实关键形/父级 | cubism_doc_api.py、cubism_authoring_ops.py、cubism_native_hierarchy.py |
 | 原生脸部、全身变形器及 3D 旋转 | cubism_native_autoface_ops.py、cubism_native_body_ops.py |
+| 全身 2-Bone 腿部 IK、共享骨盆、锁地鞋底与呼吸 | bind_body_stance.py |
 | 前发贴廓转向与后发负视差（紧密包围盒） | bind_front_hair_turn.py、hair_turn.py、native_rig_attachments.py |
 | GPT 风格粗眼线开口向上眨眼与 Z 轴全量程修正 | bind_eyelids_gpt.py |
+| 嘴部同色皮肤上下唇与手绘口腔（v2/v9） | bind_mouth_v2.py |
 | 显式换图工程的九方向素材与过渡 | bind_nine_view_rig.py、cubism_direction_blend.py、cubism_contour_keyforms.py |
-| 原生物理导入 | cubism_physics_import.py |
-| 原生导出、预置动作与能力表 | cubism_native_export.py、build_preview_bundle.py、cubism_model_capabilities.py |
-| 内置轻量 Web 预览与 LLM 语义控制桥 | web_preview.py、web_preview.html |
+| 原生物理导入（3 节点稳态欠阻尼多摆链） | cubism_physics_import.py |
+| 原生导出（动态 PPU/4096 多页无损图集）、预置动作与能力表 | cubism_native_export.py、build_preview_bundle.py、cubism_model_capabilities.py |
+| 内置轻量 Web 预览（鼠标跟随/侧键凝视景深）与 LLM 语义控制桥 | web_preview.py、web_preview.html |
 | 真正运行的Editor | cubism_live_editor_api.py、cubism_live_editor_ops.py |
 | 官方 SDK 参数、表情、物理及动作实播 | cubism_sdk_probe.py |
 | 显式换图工程的九格检查 | check_live_nine_view_rig.py |
@@ -235,6 +249,9 @@ parameters读取真实min/max再设置运行值，不创建关键形；角度和
 - 四角复核通过后，优先直接调用 `tools/bind_front_hair_turn.py --source <四角后CMO3> --runtime <同版.model3.json> --output <新目录>` 建立前发与后发各自的紧密包围盒转向并自动输出验证拼图与覆盖指标；禁止把前发和后发塞进同一个 `[0,0,1,1]` 全画布 Warp 或对前发套用平面 `rotate3d`。
 - 眨眼与头部 Z 轴倾角优先直接调用 `tools/bind_eyelids_gpt.py --source <CMO3> --output <新目录>`：先测量双目眼白质心连线得出原始面部倾斜角 `face_tilt` 统一对齐双眼闭眼基线，基于眼白与睫毛真实纹理自动划密网格（32×24），按四带分级压缩（主上睫毛保持 86%–88% 粗度、上方双眼皮柔和压贴、下眼睑紧贴收融至 4% 彻底消除闭眼上下幽灵外框线与下方残线），闭眼时同步隐藏眼白与虹膜，并自动核查/修复所有旋转变形器使其最外侧键位覆盖参数完整 `[minValue, maxValue]`（杜绝拉大 `ParamAngleZ` 超过子区间后头部消失）。
 - 嘴部默认调用 `tools/bind_mouth_v2.py --source <CMO3> --face <face.png> --mouth <mouth.png> --output <新目录> --kind <normal|canine|shark|vampire>`：按官方 Live2D Cubism 教程实现**角色同色皮肤上下嘴唇闭合 + 瘦牙版手绘笔触口腔内件（`assets/library/mouths/art_v2/`）+ 剪贴蒙版**，自动按目标画布嘴宽做预乘 Alpha 分辨率自适应柔化以融入原画笔触，自动给嘴部 XY 父变形器施加 3D 鼻突/下巴内收垂直深度错切与远窄近宽透视（使鼻–下巴连线穿过嘴部几何中心），全程 `opacity=1.0` 连续 3×3 变形并输出官方 Web SDK 15 帧实拍验证图。
+- 全身运动优先调用 `tools/bind_body_stance.py`（已内置于 `auto_rig_pipeline.py`）：纯解析数学实现（零神经网络、纯 CPU），为 `UPPER_BODY_Z` / `UPPER_BODY_Y` / `BREATH` / `LOWER_BODY` 写入共享骨盆偏移、3D 椭圆躯干偏航、二次腰部杠杆侧倾、高斯胸廓呼吸与 **2-Bone 解析腿部 IK（`knees_in_deg=12°`、`knees_in_rest_deg=4°`，100% 锁地鞋底 `foot_dx=0, floor_dy=0`）**，并将 `Native_neckwear_back` 移挂至 `BREATH`（躯干层）避免转头脱位。
+- 头发/衣摆摆动与物理（已内置于 `auto_rig_pipeline.py`）：按 `face_w` 比例自适应写入 `ParamHairFront/Side/Back` 与 `ParamClothSway` 关键形（`0.055 / 0.115 / 0.19 / 0.08 × face_w`，后发用平滑单调权重 `v^1.85` 带到发梢不钉死、叠 `swing^2` 上卷弧度），配合 **3 节点稳态欠阻尼多摆 `.physics3.json`**（`Mobility=0.87–0.915`、`Acceleration=0.88–0.94`、`VertexIndex=2`、`X` 惯性 `65–68` 辅以 `Angle 22–24`），头停后约 1.25 秒自然柔和收敛。
+- 导出与 Web 预览：Ultra-4K 工程动态设置 `PPU = max(canvas)`（如 `3840`），由 `cubism_native_export.py` 导出无损多页 `4096×4096` 纹理图集；`tools/web_preview.html` 内置鼠标全身联动追踪（头+眼+身体 XYZ）与鼠标侧键（前/后侧键或快捷键）实时 3D 凝视景深 / 斗鸡眼（`gazeConvergence`）交互。
 
 ### 5.1 空对话绑定测试的文件接口
 
