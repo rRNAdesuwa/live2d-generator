@@ -1064,7 +1064,96 @@ class JobRunner:
     def __init__(self, on_model_ready=None):
         self._lock = threading.Lock()
         self.jobs: dict[str, dict] = {}
+        self._active_procs: dict[str, subprocess.Popen] = {}
         self.on_model_ready = on_model_ready
+        # Clear any stale 'running' job_state.json left behind by a previous Ctrl+C / crash
+        try:
+            if WORKSPACE.is_dir():
+                for jp in WORKSPACE.glob('*/processed/config/job_state.json'):
+                    try:
+                        d = json.loads(jp.read_text(encoding='utf-8'))
+                        if d.get('status') == 'running':
+                            d['status'] = 'stopped'
+                            d['step_detail'] = '⏹ 上次服务已停止，当前处于空闲状态。你可以自由选定版本放行或继续修图。'
+                            d['updated_ts'] = time.time()
+                            jp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def cancel_job(self, job_id: str | None = None, project: str | None = None) -> dict:
+        """Stop the active running job cleanly, terminate its child subprocess, and pause HF Spaces."""
+        stopped_ids: list[str] = []
+        target_projects: set[str] = set()
+        if project:
+            target_projects.add(project)
+        with self._lock:
+            targets = []
+            if job_id and job_id in self.jobs:
+                targets.append(self.jobs[job_id])
+            elif project:
+                targets.extend(j for j in self.jobs.values() if j.get('project') == project and j.get('status') == 'running')
+            else:
+                targets.extend(j for j in self.jobs.values() if j.get('status') == 'running')
+            for rec in targets:
+                jid = rec.get('job_id') or ''
+                rec['cancelled'] = True
+                rec['status'] = 'stopped'
+                rec['step_detail'] = '⏹ 已由用户暂停/停止当前步骤，正在同步暂停云端 GPU 停止计费…'
+                rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                rec['logs'].append('[Studio] ⏹ 用户点击停止按钮，已终止当前任务。')
+                for s in (rec.get('steps') or []):
+                    if s.get('status') == 'running':
+                        s['status'] = 'pending'
+                stopped_ids.append(jid)
+                if rec.get('project'):
+                    target_projects.add(rec['project'])
+                proc = self._active_procs.pop(jid, None)
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+
+        # Persist stopped status to disk so page refresh won't re-enter zombie polling
+        for proj in target_projects:
+            try:
+                jp = _safe_project_dir(proj) / 'processed/config/job_state.json'
+                if jp.is_file():
+                    d = json.loads(jp.read_text(encoding='utf-8'))
+                    d['status'] = 'stopped'
+                    d['step_detail'] = '⏹ 已由用户暂停/停止当前步骤（云端 GPU 已同步暂停停费）。你可以切换历史版本重新放行或继续修图。'
+                    d['updated_ts'] = time.time()
+                    for s in (d.get('steps') or []):
+                        if s.get('status') == 'running':
+                            s['status'] = 'pending'
+                    jp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            except Exception:
+                pass
+
+        # Pause any running HF Spaces asynchronously so billing stops immediately without blocking the button
+        def _pause_hf_bg():
+            try:
+                from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, get_hf_token, pause_space_now
+                from huggingface_hub import HfApi
+                api = HfApi(token=get_hf_token())
+                for sp in (QWEN_SPACE_ID, SEETHROUGH_SPACE_ID):
+                    try:
+                        rt = api.get_space_runtime(sp)
+                        if rt.stage not in ('PAUSED', 'SLEEPING', 'STOPPED'):
+                            pause_space_now(sp)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        threading.Thread(target=_pause_hf_bg, daemon=True).start()
+        return {'ok': True, 'stopped_jobs': stopped_ids, 'projects': sorted(target_projects)}
 
     def run_sync(self, args: list[str], extra_env: dict | None = None) -> dict:
         env = os.environ.copy()
@@ -1087,6 +1176,8 @@ class JobRunner:
         }
 
     def _run_subprocess_streaming(self, argv: list[str], env: dict, rec: dict) -> int:
+        if rec.get('cancelled'):
+            return -1
         proc = subprocess.Popen(
             argv,
             cwd=ROOT,
@@ -1097,10 +1188,19 @@ class JobRunner:
             encoding='utf-8',
             errors='replace',
         )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            rec['logs'].append(line.rstrip('\r\n'))
-        return proc.wait()
+        jid = rec.get('job_id') or ''
+        with self._lock:
+            self._active_procs[jid] = proc
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if rec.get('cancelled'):
+                    break
+                rec['logs'].append(line.rstrip('\r\n'))
+            return proc.wait()
+        finally:
+            with self._lock:
+                self._active_procs.pop(jid, None)
 
     def start_async(
         self,
@@ -1228,11 +1328,17 @@ class JobRunner:
                         [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), *cmd], env, rec
                     )
                     if rc != 0:
+                        if rec.get('cancelled'):
+                            rec['status'] = 'stopped'
+                            return
                         if kind == 'generate':
                             set_step('generate', 'failed', '生图步骤执行失败，请查看下方日志。')
                         rec['status'] = 'failed'
                         rec['error'] = rec['logs'][-1] if rec['logs'] else f'exit code {rc}'
                         return
+                if rec.get('cancelled'):
+                    rec['status'] = 'stopped'
+                    return
                 if kind == 'generate':
                     set_step('generate', 'done')
                     rec['phase'] = 'user_review'
@@ -1481,6 +1587,9 @@ class JobRunner:
 
         try:
             for turn in range(1, 20):
+                if rec.get('cancelled'):
+                    rec['status'] = 'stopped'
+                    return
                 log(f'[DeepSeek Agent] Turn {turn}: 请求 {model} 决策…')
                 resp = _call_deepseek_chat(messages, AGENT_TOOLS, api_base, api_key, model, project=run, stage=f'agent_turn_{turn}')
                 choice = (resp.get('choices') or [{}])[0]

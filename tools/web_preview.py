@@ -534,10 +534,15 @@ def start_server(
                             if plan_d.get('gen_mode') != 'direct':
                                 ref_img = run_p / 'raw/config/qwen_reference.png'
                                 cur_att = int(plan_d['jobs'][0].get('attempt', 2))
-                                # Find latest existing previous generated PNG as visual context for user's notes (e.g. "当前头发很好")
+                                # Prefer the user-selected base_attempt as visual context; fallback to latest previous PNG
                                 prev_img = None
                                 vdir = run_p / 'raw/generated/base_open'
-                                if vdir.is_dir():
+                                sel_base = payload.get('base_attempt')
+                                if sel_base not in (None, '') and vdir.is_dir():
+                                    cand = vdir / f'a{int(sel_base):02d}/qwen.png'
+                                    if cand.is_file():
+                                        prev_img = cand
+                                if prev_img is None and vdir.is_dir():
                                     for adir in sorted(vdir.glob('a*'), reverse=True):
                                         if adir.is_dir() and adir.name[1:].isdigit() and int(adir.name[1:]) < cur_att and (adir / 'qwen.png').is_file():
                                             prev_img = adir / 'qwen.png'
@@ -564,9 +569,30 @@ def start_server(
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
 
+            if url == '/api/studio/stop':
+                try:
+                    out = runner.cancel_job(
+                        job_id=payload.get('job_id'),
+                        project=payload.get('project'),
+                    )
+                    self._send_json(200, out)
+                except Exception as exc:
+                    self._send_json(400, {'ok': False, 'error': str(exc)})
+                return
+
             if url == '/api/studio/split':
                 try:
                     project = payload['project']
+                    if payload.get('attempt') not in (None, ''):
+                        run_dir = str((WORKSPACE / project).resolve())
+                        r_app = runner.run_sync([
+                            'approve-image', '--run', run_dir,
+                            '--attempt', str(int(payload['attempt'])),
+                            '--notes', f"用户在 Web Studio 选定 a{int(payload['attempt']):02d} 启动拆层与绑定",
+                        ])
+                        if not r_app['ok']:
+                            self._send_json(400, {'ok': False, 'error': r_app['stderr'] or r_app['stdout']})
+                            return
                     compute_backend = (payload.get('compute_backend') or '').strip()
                     if not compute_backend:
                         compute_backend = 'hf_l40s' if payload.get('use_hf_zerogpu', True) else 'local'
