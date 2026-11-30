@@ -119,6 +119,11 @@ input[type="range"] { flex: 1; accent-color: var(--ok); height: 4px; }
 .token-sub { font: 10.5px/1.3 ui-monospace, Consolas, monospace; color: #8c8c8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctx-track { height: 4px; border-radius: 2px; background: #343434; overflow: hidden; margin-top: 2px; }
 .ctx-fill { height: 100%; width: 0%; background: var(--accent); transition: width .25s ease, background .25s ease; }
+.dino-wrap { margin-top: 8px; border-radius: 3px; border: 1px solid var(--border); background: #222222; overflow: hidden; }
+.dino-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: #2a2a2a; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.dino-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; animation: dinoPulse 1.2s infinite; }
+@keyframes dinoPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.78); } }
+#dinoCanvas { display: block; width: 100%; height: 126px; cursor: pointer; image-rendering: pixelated; }
 
 /* === VIEW 2: LIVE2D PREVIEW & PARAMETER PALETTE === */
 .preview-layout { display: grid; grid-template-columns: 1fr 370px; width: 100%; height: 100%; }
@@ -366,6 +371,7 @@ canvas#view:active { cursor: grabbing; }
             <span style="display:flex;gap:6px;align-items:center;">
               <span id="pipeElapsedBadge" class="badge">00:00</span>
               <span id="pipePhaseBadge" class="badge accent">就绪</span>
+              <button id="btnToggleDino" class="btn" style="padding:2px 7px;font-size:11px;" title="显示或隐藏等待小恐龙游戏">🦖 小恐龙</button>
               <button id="btnStopJob" class="btn warn" style="padding:2px 8px;font-size:11px;display:none;" title="安全中止当前步骤并自动暂停云端 GPU 停止计费">⏹ 暂停/停止当前步骤</button>
             </span>
           </div>
@@ -373,6 +379,17 @@ canvas#view:active { cursor: grabbing; }
             准备就绪…
           </div>
           <div id="pipeStepsRow" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;"></div>
+          <!-- Chrome-style T-Rex Dino Runner while task is running -->
+          <div id="dinoWidget" class="dino-wrap" style="display:none;">
+            <div class="dino-head">
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span id="dinoLiveDot" class="dino-pulse"></span>
+                <span id="dinoStatusText">后台进程运行中 · 按空格 / ↑ / 点击跳跃，↓ 下蹲</span>
+              </span>
+              <span id="dinoScoreText" style="font-family:ui-monospace,Consolas,monospace;color:#dcdcdc;">HI 00000 · 00000</span>
+            </div>
+            <canvas id="dinoCanvas" width="720" height="126"></canvas>
+          </div>
         </div>
 
         <!-- Reference vs Generated Comparison (auto-hidden once split stage begins) -->
@@ -946,6 +963,7 @@ function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
     ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${steps.length})`
     : (status === 'completed' ? `全部完成 (${steps.length}/${steps.length})` : (status === 'stopped' ? '已暂停' : (status === 'failed' ? '执行失败' : `进度 (${doneCnt}/${steps.length})`)));
   $('#btnStopJob').style.display = status === 'running' ? 'inline-flex' : 'none';
+  if (window.DinoRunner) window.DinoRunner.setJobRunning(status === 'running', status);
   $('#pipeStepsRow').innerHTML = steps.map(s => {
     const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'accent' : (s.status === 'failed' ? 'warn' : ''));
     const icon = s.status === 'done' ? '✅' : (s.status === 'running' ? '⏳' : (s.status === 'failed' ? '❌' : '○'));
@@ -1056,6 +1074,7 @@ async function pollJob(jobId, project) {
   $('#jobStatusBadge').textContent = '运行中';
   $('#autoPipeBar').style.display = 'block';
   $('#btnStopJob').style.display = 'inline-flex';
+  if (window.DinoRunner) window.DinoRunner.setJobRunning(true, 'running');
   let lastPhase = '';
   const startLocal = Date.now();
   const fmtTime = (sec) => {
@@ -1103,6 +1122,7 @@ async function pollJob(jobId, project) {
     if (j.status !== 'running') {
       studioState.activeJobId = null;
       $('#btnStopJob').style.display = 'none';
+      if (window.DinoRunner) window.DinoRunner.setJobRunning(false, j.status);
       $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : 'warn');
       $('#jobStatusBadge').textContent = j.status === 'completed' ? '已完成' : (j.status === 'stopped' ? '已暂停' : '失败');
       await refreshProjects(project);
@@ -1139,8 +1159,242 @@ $('#btnStopJob').onclick = async () => {
     btn.disabled = false;
     btn.textContent = '⏹ 暂停/停止当前步骤';
     btn.style.display = 'none';
+    if (window.DinoRunner) window.DinoRunner.setJobRunning(false, 'stopped');
   }
 };
+
+/* ==================== CHROME DINO RUNNER (ALIVE INDICATOR) ==================== */
+(function initDinoRunner() {
+  const wrap = $('#dinoWidget');
+  const canvas = $('#dinoCanvas');
+  const scoreEl = $('#dinoScoreText');
+  const statusEl = $('#dinoStatusText');
+  const dotEl = $('#dinoLiveDot');
+  const toggleBtn = $('#btnToggleDino');
+  if (!wrap || !canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = 720, H = 126, GROUND = 104;
+
+  let hiScore = Number(localStorage.getItem('live2d_dino_hi') || 0) || 0;
+  let rafId = null, lastTs = 0, userHidden = false;
+  const g = {
+    started: false, over: false, score: 0, speed: 320, t: 0,
+    dino: { x: 56, y: GROUND, vy: 0, duck: false },
+    obs: [], clouds: [{ x: 180, y: 26 }, { x: 470, y: 40 }, { x: 640, y: 20 }],
+    pebbles: Array.from({ length: 24 }, (_, i) => ({ x: i * 32 + Math.random() * 14, y: GROUND + 4 + (i % 3) * 4, w: 2 + (i % 3) * 2 })),
+    nextObsIn: 0.9,
+  };
+
+  function pad5(n) { return String(Math.floor(n)).padStart(5, '0'); }
+  function updateHud() { scoreEl.textContent = `HI ${pad5(hiScore)} · ${pad5(g.score)}`; }
+
+  function resetRun(startNow = true) {
+    g.started = startNow;
+    g.over = false;
+    g.score = 0;
+    g.speed = 320;
+    g.t = 0;
+    g.dino = { x: 56, y: GROUND, vy: 0, duck: false };
+    g.obs = [];
+    g.nextObsIn = 0.75;
+    updateHud();
+  }
+
+  function jump() {
+    if (wrap.style.display === 'none') return;
+    if (!g.started) { resetRun(true); g.dino.vy = -470; return; }
+    if (g.over) { resetRun(true); return; }
+    if (g.dino.y >= GROUND - 1) g.dino.vy = -470;
+  }
+
+  function drawDino(x, y, duck, frame, dead) {
+    ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
+    if (duck && y >= GROUND - 1) {
+      ctx.fillRect(x, y - 16, 26, 10);
+      ctx.fillRect(x + 22, y - 20, 14, 10);
+      ctx.fillRect(x - 6, y - 14, 8, 5);
+      ctx.fillStyle = '#222';
+      ctx.fillRect(x + 29, y - 18, 3, 3);
+      ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
+      if (frame % 2 === 0) { ctx.fillRect(x + 6, y - 6, 4, 6); ctx.fillRect(x + 15, y - 6, 4, 4); }
+      else { ctx.fillRect(x + 6, y - 6, 4, 4); ctx.fillRect(x + 15, y - 6, 4, 6); }
+      return;
+    }
+    ctx.fillRect(x + 12, y - 34, 16, 12);
+    ctx.fillRect(x + 14, y - 36, 12, 2);
+    ctx.fillRect(x + 22, y - 24, 6, 2);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x + 17, y - 32, 3, 3);
+    ctx.fillStyle = dead ? '#e05c5c' : '#e66b4c';
+    ctx.fillRect(x + 6, y - 22, 14, 14);
+    ctx.fillRect(x + 2, y - 18, 6, 10);
+    ctx.fillRect(x - 2, y - 22, 5, 8);
+    ctx.fillRect(x + 20, y - 18, 5, 3);
+    if (y < GROUND - 1) {
+      ctx.fillRect(x + 7, y - 8, 4, 8);
+      ctx.fillRect(x + 14, y - 8, 4, 8);
+    } else if (frame % 2 === 0) {
+      ctx.fillRect(x + 7, y - 8, 4, 8);
+      ctx.fillRect(x + 14, y - 8, 4, 4);
+    } else {
+      ctx.fillRect(x + 7, y - 8, 4, 4);
+      ctx.fillRect(x + 14, y - 8, 4, 8);
+    }
+  }
+
+  function drawCactus(o) {
+    ctx.fillStyle = '#52c48c';
+    for (let i = 0; i < o.count; i++) {
+      const cx = o.x + i * 13;
+      const h = o.h - (i % 2) * 5;
+      ctx.fillRect(cx + 3, GROUND - h, 5, h);
+      ctx.fillRect(cx, GROUND - h + 7, 3, 7);
+      ctx.fillRect(cx, GROUND - h + 11, 4, 3);
+      ctx.fillRect(cx + 8, GROUND - h + 5, 3, 8);
+      ctx.fillRect(cx + 7, GROUND - h + 10, 4, 3);
+    }
+  }
+
+  function drawBird(o, frame) {
+    ctx.fillStyle = '#7bb8f7';
+    ctx.fillRect(o.x, o.y + 4, 22, 7);
+    ctx.fillRect(o.x - 5, o.y + 6, 6, 4);
+    if (frame % 2 === 0) ctx.fillRect(o.x + 6, o.y - 4, 8, 8);
+    else ctx.fillRect(o.x + 6, o.y + 10, 8, 7);
+  }
+
+  function tick(ts) {
+    if (wrap.style.display === 'none') { rafId = null; return; }
+    const dt = lastTs ? Math.min(0.045, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+
+    if (g.started && !g.over) {
+      g.t += dt;
+      g.speed = Math.min(620, 320 + g.score * 0.28);
+      g.score += dt * 15;
+      if (g.score > hiScore) {
+        hiScore = Math.floor(g.score);
+        localStorage.setItem('live2d_dino_hi', String(hiScore));
+      }
+      updateHud();
+
+      const grav = g.dino.duck ? 2600 : 1550;
+      g.dino.vy += grav * dt;
+      g.dino.y += g.dino.vy * dt;
+      if (g.dino.y >= GROUND) { g.dino.y = GROUND; g.dino.vy = 0; }
+
+      g.nextObsIn -= dt;
+      if (g.nextObsIn <= 0) {
+        const allowBird = g.score > 220 && Math.random() < 0.28;
+        if (allowBird) {
+          const heights = [GROUND - 22, GROUND - 40, GROUND - 54];
+          g.obs.push({ kind: 'bird', x: W + 20, y: heights[Math.floor(Math.random() * heights.length)], w: 22, h: 14 });
+        } else {
+          const cnt = Math.random() < 0.35 ? 2 : 1;
+          const ch = Math.random() < 0.45 ? 34 : 24;
+          g.obs.push({ kind: 'cactus', x: W + 20, y: GROUND - ch, w: cnt * 13 - 2, h: ch, count: cnt });
+        }
+        g.nextObsIn = Math.max(0.58, 1.35 - g.speed / 1200) + Math.random() * 0.55;
+      }
+      for (const o of g.obs) o.x -= g.speed * dt;
+      g.obs = g.obs.filter(o => o.x + o.w > -20);
+
+      for (const c of g.clouds) { c.x -= g.speed * 0.14 * dt; if (c.x < -50) c.x = W + 30; }
+      for (const p of g.pebbles) { p.x -= g.speed * dt; if (p.x < -10) p.x = W + Math.random() * 20; }
+
+      const dBox = g.dino.duck && g.dino.y >= GROUND - 1
+        ? { x: g.dino.x + 4, y: g.dino.y - 16, w: 28, h: 14 }
+        : { x: g.dino.x + 6, y: g.dino.y - 31, w: 18, h: 28 };
+      for (const o of g.obs) {
+        const oBox = { x: o.x + 2, y: o.y + 2, w: o.w - 4, h: o.h - 4 };
+        if (dBox.x < oBox.x + oBox.w && dBox.x + dBox.w > oBox.x && dBox.y < oBox.y + oBox.h && dBox.y + dBox.h > oBox.y) {
+          g.over = true;
+          break;
+        }
+      }
+    } else if (!g.started) {
+      g.t += dt * 0.7;
+      for (const c of g.clouds) { c.x -= 28 * dt; if (c.x < -50) c.x = W + 30; }
+      for (const p of g.pebbles) { p.x -= 110 * dt; if (p.x < -10) p.x = W + Math.random() * 20; }
+    }
+
+    ctx.fillStyle = '#202020';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#333333';
+    for (const c of g.clouds) {
+      ctx.fillRect(c.x, c.y, 28, 7);
+      ctx.fillRect(c.x + 6, c.y - 4, 14, 5);
+    }
+    ctx.fillStyle = '#4a4a4a';
+    ctx.fillRect(0, GROUND, W, 1);
+    for (const p of g.pebbles) ctx.fillRect(p.x, p.y, p.w, 2);
+
+    const frame = Math.floor(g.t * 10);
+    for (const o of g.obs) {
+      if (o.kind === 'bird') drawBird(o, frame);
+      else drawCactus(o);
+    }
+    drawDino(g.dino.x, g.dino.y, g.dino.duck, frame, g.over);
+
+    if (!g.started) {
+      ctx.fillStyle = '#9c9c9c';
+      ctx.font = '12px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.fillText('进程持续运行中 · 点击画面或按 Space 开始跳仙人掌', 110, 56);
+    } else if (g.over) {
+      ctx.fillStyle = '#ececec';
+      ctx.font = 'bold 14px ui-monospace, Consolas, monospace';
+      ctx.fillText('GAME OVER', W / 2 - 42, 48);
+      ctx.fillStyle = '#9c9c9c';
+      ctx.font = '11px "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.fillText('按 Space 或点击画面再来一局', W / 2 - 72, 68);
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function ensureLoop() {
+    if (!rafId && wrap.style.display !== 'none') {
+      lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  canvas.addEventListener('pointerdown', e => { e.preventDefault(); jump(); });
+  window.addEventListener('keydown', e => {
+    if (wrap.style.display === 'none') return;
+    const tag = (document.activeElement?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+    else if (e.code === 'ArrowDown') { e.preventDefault(); g.dino.duck = true; }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.code === 'ArrowDown') g.dino.duck = false;
+  });
+
+  toggleBtn.onclick = () => {
+    const showing = wrap.style.display !== 'none';
+    userHidden = showing;
+    wrap.style.display = showing ? 'none' : 'block';
+    if (!showing) { updateHud(); ensureLoop(); }
+  };
+
+  window.DinoRunner = {
+    setJobRunning(running, status) {
+      dotEl.style.background = running ? 'var(--ok)' : (status === 'completed' ? 'var(--accent)' : 'var(--warn)');
+      dotEl.style.animation = running ? 'dinoPulse 1.2s infinite' : 'none';
+      statusEl.textContent = running
+        ? '后台进程运行中 · 按空格 / ↑ / 点击跳跃，↓ 下蹲'
+        : (status === 'completed' ? '✅ 后台任务已完成！（可继续玩或点「🦖 小恐龙」收起）' : '后台任务已停止');
+      if (running && !userHidden) {
+        wrap.style.display = 'block';
+        updateHud();
+        ensureLoop();
+      } else if (!running && !g.started) {
+        wrap.style.display = 'none';
+      }
+    },
+  };
+})();
 
 function enterNewProjectDraft() {
   if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }

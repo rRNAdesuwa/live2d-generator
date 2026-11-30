@@ -1388,7 +1388,7 @@ class JobRunner:
                     _, api_key, api_model = _get_agent_credentials()
                     if api_key:
                         mode_hint = '提示词留空，正由已配置的 API Key 模型看图自动编写正面化提示词' if (not user_notes and not rev_notes) else '正由已配置的 API Key 模型结合你的补充意见看图润色提示词'
-                        set_step('prompt', 'running', f'第 1 步：{mode_hint} ({api_model}，约 5–15 秒)…')
+                        set_step('prompt', 'running', f'第 1 步：{mode_hint} ({api_model})…')
                         rec['logs'].append(f'[Prompt] {mode_hint} ({api_model})…')
                         run_dir = _safe_project_dir(project)
                         plan_p = run_dir / 'raw/config/plan.json'
@@ -1589,7 +1589,7 @@ class JobRunner:
 
             # Automatically revise prompt & regenerate next attempt via active backend
             issue_notes = '；'.join(qa['issues']) or '修正手部可见性、正常头身比与服饰还原'
-            rec['step_detail'] = f'第 3 步：质检发现瑕疵（{issue_notes[:42]}…），自动修订提示词并重画 a{attempt + 1:02d}（约 1–2 分钟）…'
+            rec['step_detail'] = f'第 3 步：质检发现瑕疵（{issue_notes[:42]}…），自动修订提示词并重画 a{attempt + 1:02d}…'
             rec['logs'].append(f'[DeepSeek Vision QA] a{attempt:02d} 未达标（{issue_notes}），自动调用 revise-image 并重画 a{attempt + 1:02d}…')
             rc_rev = self._run_subprocess_streaming(
                 [str(PYTHON_EXE), '-B', str(ROOT / 'tools/psd_workflow.py'), 'revise-image', '--run', str(run), '--notes', issue_notes],
@@ -1725,7 +1725,7 @@ class JobRunner:
                     try:
                         if fn_name == 'run_seethrough_split':
                             rec['phase'] = 'split'
-                            set_step('split', 'running', '正在启动 HF 专享 GPU 执行 SeeThrough 原生全身拆层（约 2–4 分钟，请耐心等待）…')
+                            set_step('split', 'running', '正在启动 GPU 执行 SeeThrough 原生全身拆层…')
                             plan_p = run / 'raw/config/plan.json'
                             plan_d = json.loads(plan_p.read_text(encoding='utf-8-sig'))
                             if not plan_d.get('require_user_approval', False):
@@ -1791,7 +1791,7 @@ class JobRunner:
 
                         elif fn_name == 'upgrade_split_to_ultra4k':
                             rec['phase'] = 'qa'
-                            set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停，总计约 3–5 分钟）…')
+                            set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停）…')
                             tool_res = arp.upgrade_split_ultra4k(
                                 run,
                                 attempt,
@@ -1833,7 +1833,7 @@ class JobRunner:
 
                         elif fn_name == 'run_cubism_native_rigging':
                             rec['phase'] = 'rig'
-                            set_step('rig', 'running', '正在本机 Cubism 5.3 执行全流程原生绑定（面部九点转向、眨眼、嘴部、2-Bone 腿部 IK 与 3 节点物理，约 3–5 分钟）…')
+                            set_step('rig', 'running', '正在本机 Cubism 5.3 执行全流程原生绑定（面部九点转向、眨眼、嘴部、2-Bone 腿部 IK 与 3 节点物理）…')
                             mat_p = Path(fn_args['materials_path'])
                             tool_res = arp.run_cubism_native_rigging(
                                 run,
