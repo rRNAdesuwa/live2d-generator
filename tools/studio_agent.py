@@ -417,26 +417,84 @@ def list_projects() -> list[dict]:
 
 
 def discover_models(extra_model: Path | None = None) -> list[dict]:
-    found = []
-    seen = set()
-    candidates = []
-    if extra_model and Path(extra_model).is_file():
-        candidates.append(Path(extra_model).resolve())
-    for root_dir in (WORKSPACE, ROOT / 'output'):
-        if root_dir.is_dir():
-            for p in root_dir.rglob('*.model3.json'):
-                candidates.append(p.resolve())
-    for p in sorted(candidates, key=lambda x: x.stat().st_mtime, reverse=True):
-        sp = str(p)
-        if sp in seen:
-            continue
-        seen.add(sp)
-        label = p.stem.replace('.model3', '')
+    """Return ONLY the latest verified final runtime model per project (no intermediate/failed clutter)."""
+    candidates: list[tuple[float, str, Path, bool]] = []
+
+    def _is_valid_runtime(m3: Path) -> bool:
         try:
-            rel = p.relative_to(ROOT).as_posix()
+            if not m3.is_file():
+                return False
+            data = json.loads(m3.read_text(encoding='utf-8'))
+            refs = data.get('FileReferences') or {}
+            moc = refs.get('Moc')
+            texs = refs.get('Textures') or []
+            if not moc or not (m3.parent / moc).is_file():
+                return False
+            if not texs or not (m3.parent / texs[0]).is_file():
+                return False
+            return True
+        except Exception:
+            return False
+
+    # 1. Workspace projects: strictly inspect rigging/final_*/runtime/*.model3.json (skip intermediate sdk_face/hair_turn/eyelids/mouth_v2)
+    if WORKSPACE.is_dir():
+        for proj_dir in WORKSPACE.iterdir():
+            if not proj_dir.is_dir():
+                continue
+            rig_dir = proj_dir / 'rigging'
+            if not rig_dir.is_dir():
+                continue
+            best_m3: Path | None = None
+            best_verified = False
+            best_mtime = -1.0
+            for fd in rig_dir.iterdir():
+                if not fd.is_dir() or not fd.name.startswith('final_'):
+                    continue
+                rt_dir = fd / 'runtime'
+                if not rt_dir.is_dir():
+                    continue
+                for m3 in rt_dir.glob('*.model3.json'):
+                    if not _is_valid_runtime(m3):
+                        continue
+                    verified = (fd / 'sdk_verify_ds' / 'sdk_verify_sheet.png').is_file() or (fd / 'sdk_verify_ds' / 'summary.json').is_file()
+                    mt = m3.stat().st_mtime
+                    # Prefer verified final submissions; among verified (or unverified fallback), pick strictly newest
+                    if (verified and not best_verified) or (verified == best_verified and mt > best_mtime):
+                        best_m3 = m3.resolve()
+                        best_verified = verified
+                        best_mtime = mt
+            if best_m3 is not None:
+                candidates.append((best_mtime, proj_dir.name, best_m3, best_verified))
+
+    # 2. Optional extra_model explicitly loaded by user/agent
+    seen_paths: set[str] = set()
+    found: list[dict] = []
+    if extra_model and Path(extra_model).is_file():
+        ep = Path(extra_model).resolve()
+        try:
+            rel = ep.relative_to(ROOT).as_posix()
+        except ValueError:
+            rel = str(ep)
+        proj_name = ep.stem.replace('.model3', '')
+        found.append({'id': str(ep), 'label': proj_name, 'rel': rel, 'path': str(ep), 'verified': True})
+        seen_paths.add(str(ep))
+
+    # Deduplicate by project name (newest final submission first); strictly show verified successes when available
+    any_verified = any(v for _, _, _, v in candidates)
+    seen_projects: set[str] = {f['label'] for f in found}
+    for _mt, proj_name, m3, verified in sorted(candidates, key=lambda x: x[0], reverse=True):
+        if any_verified and not verified:
+            continue
+        sp = str(m3)
+        if sp in seen_paths or proj_name in seen_projects:
+            continue
+        seen_paths.add(sp)
+        seen_projects.add(proj_name)
+        try:
+            rel = m3.relative_to(ROOT).as_posix()
         except ValueError:
             rel = sp
-        found.append({'id': sp, 'label': label, 'rel': rel, 'path': sp})
+        found.append({'id': sp, 'label': proj_name, 'rel': rel, 'path': sp, 'verified': verified})
     return found[:30]
 
 

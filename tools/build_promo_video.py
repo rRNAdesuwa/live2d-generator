@@ -436,7 +436,7 @@ def build_promo(out_mp4: Path, clips_dir: Path, ui_dir: Path) -> None:
     qa_sheets: dict[str, Image.Image] = {}
     clips: dict[str, ClipReader] = {}
 
-    for cid, _ in char_defs + [("witch_reset_20261201", "白发魔女帽")]:
+    for cid, _ in char_defs + [("witch_anime_20261201", "白发魔女帽·精绘版"), ("witch_reset_20261201", "白发魔女帽")]:
         q_p = ws / cid / "raw/generated/base_open/a02/qwen.png"
         if not q_p.is_file():
             q_p = ws / cid / "raw/generated/base_open/a01/qwen.png"
@@ -739,12 +739,13 @@ def build_promo(out_mp4: Path, clips_dir: Path, ui_dir: Path) -> None:
         elif t < 50.0:
             lt = t - 31.5
             if lt < 7.5:
-                # Showcase A: Spotlight Duo (可乐鸡 + 白发大檐魔女帽) side-by-side in full WebGL2 glory!
+                # Showcase A: Spotlight Duo (可乐鸡 + 商业精绘白发魔女帽) side-by-side in full WebGL2 glory!
                 draw_top_badge(draw, "LIVE SHOWCASE · 真实 Cubism Core6 WebGL2 实时渲染实拍", accent=(94, 234, 212))
+                witch_cid = "witch_anime_20261201" if "witch_anime_20261201" in clips else ("witch_reset_20261201" if "witch_reset_20261201" in clips else "promo_03_gothic")
                 duo = [
                     ("char_1201_001519", "可乐鸡 · 遮挡感知腿鞋一体化 + 360° 视线跟随", (72, 114, 944, 986), (56, 189, 248)),
-                    ("witch_reset_20261201" if "witch_reset_20261201" in clips else "promo_03_gothic",
-                     "白发魔女帽 · 宽檐帽前后帽衬深度分层 + 3 节点物理" if "witch_reset_20261201" in clips else "哥特背带裙 · Mouth v2 精致口型 + 3 节点头发物理",
+                    (witch_cid,
+                     "白发魔女帽 (画风精绘) · 宽檐帽前后帽衬分层 + 3 节点物理" if witch_cid.startswith("witch_") else "哥特背带裙 · Mouth v2 精致口型 + 3 节点头发物理",
                      (976, 114, 1848, 986), (192, 132, 252)),
                 ]
                 for cid, cap, box, col in duo:
