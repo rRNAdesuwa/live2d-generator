@@ -5,7 +5,7 @@ same serialization-filter initialization as native model saving. No installed
 code or licensing state is changed. The original CMO3 is never saved by the JVM.
 """
 from pathlib import Path
-import argparse,hashlib,json,math,os,subprocess,sys,time,traceback
+import argparse,hashlib,json,math,os,re,subprocess,sys,time,traceback
 
 ROOT=Path(__file__).resolve().parents[1]
 JAR_SHA='c9bb3e9960bf49908a531b7010421c393a8dd5f9376745eb6fdb273f41a1cf5d'
@@ -34,15 +34,34 @@ def arguments():
     p.add_argument('--no-preview-bundle',action='store_true',help='Skip generating .preview.motion3.json and .preview_presets.json')
     return p.parse_args()
 
+def finish_stage(name, started):
+    finished = time.perf_counter()
+    print(f'[export timing] {name} {finished - started:.6f} s', flush=True)
+    return finished
+
+def read_stage_timings(log_path):
+    timings = {}
+    try:
+        with log_path.open(encoding='utf-8', errors='replace') as log:
+            for line in log:
+                match = re.fullmatch(r'\[export timing\] ([a-z_]+) (\d+\.\d+) s', line.rstrip())
+                if match:
+                    timings[match[1]] = float(match[2])
+    except OSError:
+        pass  # Timing diagnostics must not mask a worker error or timeout.
+    return timings
+
 def worker(a):
     sys.path.insert(0,str(ROOT/'.local/cubism_api/python'))
     import jpype as j
+    started = time.perf_counter()
     j.startJVM('-Djava.awt.headless=true',f'-Xmx{a.heap_gb}g',
         '-DlogsFilePath='+str(a.output_dir),
         '-DlogFilename='+str(a.output_dir/'native.log'),
         '-Djava.library.path='+str(APP/'lib'),
         jvmpath=str(APP/'jre/bin/server/jvm.dll'),
         classpath=[str(p) for p in (APP/'lib').rglob('*.jar')],convertStrings=False)
+    started = finish_stage('jvm_startup', started)
     prefix='com.live2d.cubism.doc.model.'
     S=prefix+'CModelSource';T=prefix+'exporter.CMocExportSetting'
 
@@ -56,7 +75,9 @@ def worker(a):
 
     j.JClass('com.live2d.graphics.filter.CubismStaticFilterLibrary').INSTANCE.initFilter()
     C=j.JClass(S);C.Companion.c();File=j.JClass('java.io.File')
+    started = finish_stage('cubism_init', started)
     source=C.Companion.a(File(str(a.source)),False)
+    started = finish_stage('model_read', started)
     canvas=source.getCanvas()
     width,height=int(canvas.getPixelWidth()),int(canvas.getPixelHeight())
     origin=a.origin or [width/2,height/2]
@@ -71,6 +92,7 @@ def worker(a):
     invoke(converter,'a',[T],[setting])
     Progress='com.live2d.util.a.a'
     result=invoke(converter,'a',[S,Progress],[source,j.JObject(None,j.JClass(Progress))])
+    started = finish_stage('model_convert', started)
     B=j.JClass(prefix+'exporter.b');package=companion(B)
     method=next(m for m in package.getClass().getDeclaredMethods()
         if str(m.getName())=='a' and len(m.getParameterTypes())==13 and not m.isSynthetic())
@@ -80,6 +102,7 @@ def worker(a):
     files=method.invoke(package,j.JString(a.source.stem),source,result,Format.valueOf('V3'),j.JInt(1),
         j.JBoolean(True),j.JBoolean(False),j.JBoolean(False),j.JBoolean(True),
         j.JBoolean(True),j.JBoolean(False),j.JBoolean(True),export_type)
+    started = finish_stage('runtime_package', started)
     for pair in files:
         path=a.output_dir/str(pair.component1())
         if not path.resolve().is_relative_to(a.output_dir):raise ValueError('Unsafe native output path')
@@ -92,6 +115,7 @@ def worker(a):
         'physics_export':'native packaging enabled; one-input/one-output fixture verified; production physics still requires dynamic QA',
         'motion_sync_export':False
     },ensure_ascii=False,indent=2),encoding='utf-8')
+    finish_stage('write_files', started)
     return 0
 
 def main(a):
@@ -112,8 +136,9 @@ def main(a):
     cmd=[sys.executable,'-B',str(Path(__file__).resolve()),str(a.source),'--output-dir',str(a.output_dir),
         '--pixels-per-unit',str(a.pixels_per_unit),'--worker','--heap-gb',str(a.heap_gb)]
     if a.origin:cmd+=['--origin',*[str(v) for v in a.origin]]
+    log_path = a.output_dir/'export.log'
     try:
-        with (a.output_dir/'export.log').open('w',encoding='utf-8') as log:
+        with log_path.open('w',encoding='utf-8') as log:
             run=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,timeout=a.timeout_seconds)
         if run.returncode:raise RuntimeError('Native export worker failed; see export.log')
         if sha(a.source)!=before:raise RuntimeError('Source changed during export; reject this result')
@@ -130,7 +155,9 @@ def main(a):
     except Exception as e:
         receipt.update(status='failed',elapsed_seconds=time.time()-started,error=str(e))
         raise
-    finally:record.write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
+    finally:
+        receipt['worker_timings_seconds'] = read_stage_timings(log_path)
+        record.write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({'status':receipt['status'],'output_dir':str(a.output_dir)},ensure_ascii=False))
     return 0
 

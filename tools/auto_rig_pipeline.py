@@ -607,6 +607,7 @@ def _merge_leg_and_footwear_occlusion_aware(
     inside the upper collar overlap — zero pixels are ever copied from src_img.png!
     """
     import cv2
+    from PIL import ImageChops
     from scipy.ndimage import gaussian_filter
 
     cw, ch = canvas_size
@@ -618,56 +619,80 @@ def _merge_leg_and_footwear_occlusion_aware(
         fw_im = fw_im.resize((cw, ch), Image.Resampling.LANCZOS)
 
     if not src_p.is_file():
-        comp = leg_im.copy()
-        comp.alpha_composite(fw_im)
-        comp.save(out_p)
+        Image.alpha_composite(leg_im, fw_im).save(out_p)
         return out_p
 
-    leg = np.asarray(leg_im, dtype=np.float32)
-    fw = np.asarray(fw_im, dtype=np.float32)
-    src = np.asarray(Image.open(src_p).convert("RGBA").resize((cw, ch), Image.Resampling.LANCZOS), dtype=np.float32)
-
-    la = leg[..., 3] / 255.0
-    fa = fw[..., 3] / 255.0
-    ov = (la > 0.15) & (fa > 0.15)
-    if not ov.any():
-        comp = leg_im.copy()
-        comp.alpha_composite(fw_im)
-        comp.save(out_p)
+    leg_alpha = leg_im.getchannel("A")
+    shoe_alpha = fw_im.getchannel("A")
+    overlap = ImageChops.darker(leg_alpha, shoe_alpha)
+    min_alpha = 39  # First 8-bit alpha above 0.15.
+    if overlap.getextrema()[1] < min_alpha:
+        Image.alpha_composite(leg_im, fw_im).save(out_p)
         return out_p
 
-    fys, _ = np.where(fa > 0.15)
-    fy0, fy1 = int(fys.min()), int(fys.max())
-    collar_cut_y = fy0 + int((fy1 - fy0) * 0.42)
-
-    d_leg = np.mean(np.abs(leg[..., :3] - src[..., :3]), axis=-1)
-    d_fw = np.mean(np.abs(fw[..., :3] - src[..., :3]), axis=-1)
-    yy = np.broadcast_to(np.arange(ch)[:, None], (ch, cw))
-    leg_in_front_raw = ov & (yy <= collar_cut_y) & ((d_leg + 12.0) < d_fw)
+    _, shoe_top, _, shoe_bottom = shoe_alpha.point(lambda a: 255 if a >= min_alpha else 0).getbbox()
+    collar_cut_y = shoe_top + int((shoe_bottom - 1 - shoe_top) * 0.42)
+    with Image.open(src_p) as image:
+        reference = image.convert("RGBA")
+    if reference.size != canvas_size:
+        reference = reference.resize(canvas_size, Image.Resampling.LANCZOS)
 
     scale_k = max(1.0, cw / 1280.0)
     k_sz = max(3, int(round(3 * scale_k)) | 1)
     ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_sz, k_sz))
-    m_u8 = leg_in_front_raw.astype(np.uint8)
-    m_u8 = cv2.morphologyEx(m_u8, cv2.MORPH_OPEN, ker)
-    m_u8 = cv2.morphologyEx(m_u8, cv2.MORPH_CLOSE, ker)
-    w_leg_top = np.clip(gaussian_filter(m_u8.astype(np.float32), sigma=1.2 * scale_k), 0.0, 1.0)
-    w_leg_top = np.where(ov, w_leg_top, 0.0)
+    sigma = 1.2 * scale_k
+    # Opening and closing use four kernel passes. Include their combined reach
+    # and the Gaussian radius so tile edges have the same neighbors as the canvas.
+    halo = 4 * (k_sz // 2) + math.ceil(4 * sigma)
 
     def _over(bot: np.ndarray, top: np.ndarray) -> np.ndarray:
         ab = bot[..., 3:4] / 255.0
         at = top[..., 3:4] / 255.0
         ao = at + ab * (1.0 - at)
         rgb = np.where(ao > 1e-4, (top[..., :3] * at + bot[..., :3] * ab * (1.0 - at)) / np.maximum(ao, 1e-4), 0.0)
-        res = np.zeros_like(bot)
+        res = np.empty_like(bot)
         res[..., :3] = rgb
         res[..., 3:4] = ao * 255.0
         return res
 
-    fw_over_leg = _over(leg, fw)
-    leg_over_fw = _over(fw, leg)
-    merged = fw_over_leg * (1.0 - w_leg_top[..., None]) + leg_over_fw * w_leg_top[..., None]
-    Image.fromarray(np.clip(np.round(merged), 0, 255).astype(np.uint8), "RGBA").save(out_p)
+    def blend_region(box):
+        leg = np.asarray(leg_im.crop(box), dtype=np.float32)
+        shoe = np.asarray(fw_im.crop(box), dtype=np.float32)
+        shoe_over_leg = _over(leg, shoe)
+        if box[1] > collar_cut_y:
+            return shoe_over_leg
+        src = np.asarray(reference.crop(box), dtype=np.float32)[..., :3]
+        leg_distance = np.mean(np.abs(leg[..., :3] - src), axis=-1)
+        shoe_distance = np.mean(np.abs(shoe[..., :3] - src), axis=-1)
+        strong = (leg[..., 3] >= min_alpha) & (shoe[..., 3] >= min_alpha)
+        rows = np.arange(box[1], box[3])[:, None]
+        leg_in_front = strong & (rows <= collar_cut_y) & (leg_distance + 12.0 < shoe_distance)
+        if not leg_in_front.any():
+            return shoe_over_leg
+        mask = cv2.morphologyEx(leg_in_front.astype(np.uint8), cv2.MORPH_OPEN, ker)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, ker)
+        weight = np.clip(gaussian_filter(mask.astype(np.float32), sigma=sigma), 0.0, 1.0)
+        weight = np.where(strong, weight, 0.0)[..., None]
+        return shoe_over_leg * (1.0 - weight) + _over(shoe, leg) * weight
+
+    # A single contributing layer keeps its exact RGBA. With neither layer
+    # present the float compositor produces transparent black, including RGB.
+    merged = Image.new("RGBA", canvas_size)
+    visible = [0] + [255] * 255
+    merged.paste(leg_im, mask=leg_alpha.point(visible))
+    merged.paste(fw_im, mask=shoe_alpha.point(visible))
+    left, top, right, bottom = overlap.getbbox()
+    tile_size = 512
+    for y in range(top, bottom, tile_size):
+        for x in range(left, right, tile_size):
+            x1, y1 = min(right, x + tile_size), min(bottom, y + tile_size)
+            if not overlap.crop((x, y, x1, y1)).getbbox():
+                continue
+            x0, y0 = max(0, x - halo), max(0, y - halo)
+            region = blend_region((x0, y0, min(cw, x1 + halo), min(ch, y1 + halo)))
+            tile = region[y - y0:y1 - y0, x - x0:x1 - x0]
+            merged.paste(Image.fromarray(np.clip(np.round(tile), 0, 255).astype(np.uint8)), (x, y))
+    merged.save(out_p)
     return out_p
 
 
@@ -954,7 +979,7 @@ def build_psd_and_materials(
     if use_trimmed_face:
         if hires_active:
             trimmed_face_p = split_root / f"face_trimmed_auto_{hires_canvas}.png"
-            if not trimmed_face_p.is_file() and all((qwen_dir / f"{k}.png").is_file() for k in ("face", "front hair", "back hair")):
+            if all((qwen_dir / f"{k}.png").is_file() for k in ("face", "front hair", "back hair")):
                 cmd_trim = [
                     str(PYTHON_EXE), "-B", str(ROOT / "tools/fix_face_scalp.py"),
                     "--face", str(qwen_dir / "face.png"),
@@ -974,6 +999,8 @@ def build_psd_and_materials(
                     if _j0 >= 0:
                         _tres = json.loads(out_t[_j0:])
                         if int(_tres.get("exposed_scalp_before_px", 999)) < 120:
+                            if trimmed_face_p.is_file():
+                                trimmed_face_p.unlink()
                             trimmed_face_p = None
                             if log_fn:
                                 log_fn("[AutoAgent] 原生 face.png 无头皮越界 (exposed_scalp_before_px < 120)，自动保留完整额头避免薄刘海透出后发阴影。")
@@ -1109,6 +1136,46 @@ def build_psd_and_materials(
     objects_p = _clean_optional_acc("objects.png")
 
     brow_src_p = pick_layer("eyebrow.png")
+    brow_draw_order = 520
+    if brow_src_p is not None and brow_src_p.is_file():
+        try:
+            _b_arr = np.asarray(Image.open(brow_src_p).convert("RGBA")).copy()
+            _ba = _b_arr[..., 3]
+            _max_a = int(_ba.max())
+            _nz16 = int((_ba > 16).sum())
+            # 1) Faint/thin eyebrows (max_alpha < 185, e.g. silver-haired anime characters) have zero pixels >= 128,
+            #    which causes Cubism native_body/auto_deformers to emit NaN brow warps AND makes brows vanish under bangs.
+            #    Boost alpha smoothly to ~235 while preserving anti-aliased strokes and zeroing <10 dust.
+            if _nz16 >= 8 and _max_a < 185:
+                _af = _ba.astype(np.float32) / 255.0
+                _norm = max(_max_a / 255.0, 0.20)
+                _a_boost = np.where(_ba >= 10, np.clip((_af / _norm) ** 0.78, 0.0, 1.0) * 235.0, 0.0)
+                # Slightly darken pale grey strokes so delicate brows read cleanly over white/pastel hair
+                _rgb = _b_arr[..., :3].astype(np.float32)
+                _b_arr[..., :3] = np.clip(_rgb * 0.70, 0.0, 255.0).astype(np.uint8)
+                _b_arr[..., 3] = np.clip(np.round(_a_boost), 0, 255).astype(np.uint8)
+                _brow_out = split_root / ("eyebrow_enhanced_3840.png" if hires_active else "eyebrow_enhanced_auto.png")
+                Image.fromarray(_b_arr, "RGBA").save(_brow_out)
+                brow_src_p = _brow_out
+                if log_fn:
+                    log_fn(f"[AutoAgent] 检测到极淡细眉 (max_alpha={_max_a}<185)，已平滑增强不透明度至 235 以防 Cubism NaN 变形器并保持清晰可见。")
+            # 2) Standard anime Live2D convention: if >= 20% of eyebrow pixels overlap front hair bangs,
+            #    render eyebrows ABOVE front hair (draw_order=655 > hair_front=640) so bangs never erase expressions!
+            _fh_p = pick_layer("front hair.png")
+            if _fh_p is not None and _fh_p.is_file() and _nz16 >= 8:
+                _fh_a = np.asarray(Image.open(_fh_p).convert("RGBA"))[..., 3]
+                if _fh_a.shape == _ba.shape:
+                    _b_mask = _b_arr[..., 3] > 24
+                    _b_cnt = int(_b_mask.sum())
+                    if _b_cnt > 0:
+                        _ov_ratio = float((_b_mask & (_fh_a > 40)).sum()) / _b_cnt
+                        if _ov_ratio >= 0.20:
+                            brow_draw_order = 655
+                            if log_fn:
+                                log_fn(f"[AutoAgent] 眉毛与前发刘海重叠 {_ov_ratio*100:.0f}%，自动提升眉毛绘制顺序至 {brow_draw_order}（刘海之上透眉）。")
+        except Exception as _exc:
+            if log_fn:
+                log_fn(f"[AutoAgent] 眉毛透明度/层级检测跳过: {_exc}")
 
     topwear_order = 318 if tw_back_p is not None else 280
     neck_order = 310 if (tw_back_p is not None or neck_in_front) else 272
@@ -1131,7 +1198,7 @@ def build_psd_and_materials(
         ("eye_white", "EYE", pick_layer("eyewhite.png"), 440),
         ("iris", "EYE_BALL", iris_src_p, 460),
         ("lash", "EYE", pick_layer("eyelash.png"), 490),
-        ("brow", "BROW", brow_src_p, 520),
+        ("brow", "BROW", brow_src_p, brow_draw_order),
         ("nose", "NOSE", nose_dot_p, 540),
         ("mouth", "MOUTH", pick_layer("mouth.png"), 560),
         ("eyewear", "EYE", pick_layer("eyewear.png"), 590),
@@ -1266,6 +1333,7 @@ def _reparent_static_head_tree(
     body_receipt: dict,
     face_receipt: dict,
     out_cmo3: Path,
+    prepared_cmo3: Path | None = None,
     log_fn: Callable[[str], None] | None = None,
 ) -> dict:
     """Connect FACE, LEFT_EYE, RIGHT_EYE, hair, and headwear under FACE_ROT (head rotation) cleanly."""
@@ -1319,6 +1387,7 @@ def _reparent_static_head_tree(
             root_guid = pg0
             break
     detached_any = False
+    _nan_sources: set[str] = set()
     head_artmeshes = ("Native_hair_front", "Native_hair_back", "Native_headwear", "Native_hat_lining", "Native_earwear", "Native_eyewear")
     body_breath = cats.get("BREATH") or cats.get("UPPER_BODY_Z")
     lower_body = cats.get("LOWER_BODY")
@@ -1371,11 +1440,88 @@ def _reparent_static_head_tree(
             if parent_id is not None and parent_id not in head_rot_ancestors:
                 _detach_to_root(tid, f"[Hierarchy] 将误归入躯干分支 {parent_id} 的 {tid} 剥离回根以便挂入 {head_rot}")
 
-        # Ensure torso collar/scarf back & front rims are NEVER misclassified under HEAD (move onto body_breath)
+        # Rescue any CArtMeshSource corrupted by NaN deformers emitted during native_body/auto_deformers
+        # or native_autoface/create (e.g. thin/delicate eyebrows whose sub-warps Warp14..16 became NaN):
+        # restore exact canvas-space positions from prepared_cmo3, detach to ROOT, reparent natively onto
+        # face_warp (Warp21, which carries clean 9-keyform AutoFace XY turn), and collapse only orphaned NaN warps!
+        _nan_sources: set[str] = set()
+        for _s_chk in doc.sources:
+            for _fa_chk in _s_chk.iter("float-array"):
+                if _fa_chk.text and ("NaN" in _fa_chk.text or "Infinity" in _fa_chk.text):
+                    _nan_sources.add(doc.source_id(_s_chk))
+                    break
+        if _nan_sources and face_warp and face_warp in existing_ids:
+            _prep_doc = ModelDocument(prepared_cmo3) if (prepared_cmo3 and prepared_cmo3.is_file()) else None
+            _prep_ids = {_prep_doc.source_id(s) for s in _prep_doc.sources} if _prep_doc is not None else set()
+            for _s_chk in doc.sources:
+                if _s_chk.tag != "CArtMeshSource":
+                    continue
+                _mid = doc.source_id(_s_chk)
+                _anc_m = ancestors_of(_mid)
+                if not (_anc_m & _nan_sources):
+                    continue
+                _forms_m = doc.forms(_s_chk)
+                if len(_forms_m) != 1:
+                    continue
+                _clean_xy = None
+                if _prep_doc is not None and _mid in _prep_ids:
+                    _clean_xy = mesh_points(_prep_doc, _prep_doc.source(_mid)).ravel()
+                else:
+                    _ed_pt = next((fa for fa in _s_chk.iter("float-array") if fa.get("xs.n") == "point" and fa.text), None)
+                    if _ed_pt is not None and "NaN" not in _ed_pt.text:
+                        _clean_xy = np.fromstring(_ed_pt.text, sep=" ")
+                if _clean_xy is None or not np.all(np.isfinite(_clean_xy)):
+                    continue
+                # Restore clean canvas positions on BOTH source and form[0], detach to ROOT, then reparent onto face_warp!
+                _src_pos = doc.field(_s_chk, "positions")
+                _src_pos.set("count", str(len(_clean_xy)))
+                _src_pos.text = " ".join(f"{v:.10g}" for v in _clean_xy)
+                _f0_pos = doc.field(_forms_m[0][1], "positions")
+                _f0_pos.set("count", str(len(_clean_xy)))
+                _f0_pos.text = " ".join(f"{v:.10g}" for v in _clean_xy)
+                _pn_m = doc.named(_s_chk, "targetDeformerGuid", "CDeformerGuid")
+                if _pn_m.get("xs.id"):
+                    import copy as _copy
+                    doc.root.find("shared").append(_copy.deepcopy(_pn_m))
+                if root_guid.get("xs.id"):
+                    doc.set_ref(_pn_m, root_guid)
+                else:
+                    _xs_n = _pn_m.get("xs.n")
+                    _pn_m.clear()
+                    if _xs_n is not None:
+                        _pn_m.set("xs.n", _xs_n)
+                    for _k, _v in root_guid.attrib.items():
+                        if not _k.startswith("xs."):
+                            _pn_m.set(_k, _v)
+                detached_any = True
+                reparent_to_body_list.append((_mid, face_warp))
+                if log_fn:
+                    log_fn(f"[Hierarchy] 检测到 {_mid} 所在原生子变形器含 NaN ({sorted(_anc_m & _nan_sources)})，已从静态原稿恢复画布坐标并原生改挂至 {face_warp}！")
+            # Sanitize remaining orphaned NaN warp deformers to finite neutral coords so native_hierarchy & AutoFace stay clean
+            for _s_chk in doc.sources:
+                if _s_chk.tag == "CArtMeshSource":
+                    continue
+                for _fa_chk in _s_chk.iter("float-array"):
+                    if _fa_chk.text and ("NaN" in _fa_chk.text or "Infinity" in _fa_chk.text):
+                        _cnt = int(_fa_chk.attrib.get("count") or len(_fa_chk.text.split()))
+                        _fa_chk.text = " ".join(["0.500000"] * _cnt)
+                        detached_any = True
+
+        # Hard-lock neck root & torso collar/scarf layers DIRECTLY onto body_breath (Warp3, same sibling
+        # deformer as Native_topwear) instead of Warp5 -> Rotation (CRotationDeformerSource), so the neck
+        # root deforms 100% identically to the torso collar with 0.00 px relative wobble during body sway!
         if body_breath and body_breath in existing_ids:
-            for torso_tid in ("Native_neckwear_back", "Native_neckwear", "Native_topwear_back", "Native_topwear"):
-                if torso_tid in existing_ids and head_rot in ancestors_of(torso_tid):
-                    _detach_to_root(torso_tid, f"[Hierarchy] 将误归入头部的 {torso_tid} 剥离回躯干 {body_breath}")
+            for torso_tid in ("Native_neck", "Native_neckwear_back", "Native_neckwear", "Native_topwear_back", "Native_topwear"):
+                if torso_tid not in existing_ids:
+                    continue
+                _ts = doc.source(torso_tid)
+                if _ts.tag != "CArtMeshSource":
+                    continue
+                _tpn = doc.named(_ts, "targetDeformerGuid", "CDeformerGuid")
+                _tpg = doc.resolve(_tpn) if _tpn is not None else None
+                _tpar = by_uuid.get(_tpg.get("uuid")) if _tpg is not None else None
+                if _tpar != body_breath:
+                    _detach_to_root(torso_tid, f"[Hierarchy] 将 {torso_tid} (原父级 {_tpar}) 硬性直连到躯干呼吸变形器 {body_breath}，消除颈根/衣领与身体晃动错位")
                     reparent_to_body_list.append((torso_tid, body_breath))
 
         # Ensure lower-body footwear_back / footwear / legwear are ALWAYS under LOWER_BODY (Warp4)
@@ -1421,11 +1567,13 @@ def _reparent_static_head_tree(
             ops.append({"op": "reparent_preserve", "target": tid, "parent": head_rot})
             reparented_to_head.add(tid)
 
-    # Step 2: Connect body-classifier brow sub-trees (LEFT_EYE_BROWS / RIGHT_EYE_BROWS) under
+        # Step 2: Connect body-classifier brow sub-trees (LEFT_EYE_BROWS / RIGHT_EYE_BROWS) under
     # AutoFace's LEFT_BROW / RIGHT_BROW XY roots so brows follow BOTH head XY turn AND head Z/body/breath!
     for body_brow_key, af_brow_warp in (("LEFT_EYE_BROWS", left_brow_warp), ("RIGHT_EYE_BROWS", right_brow_warp)):
         body_brow_root = cats.get(body_brow_key)
         if not body_brow_root or not af_brow_warp:
+            continue
+        if body_brow_root in _nan_sources or af_brow_warp in _nan_sources:
             continue
         if body_brow_root not in existing_ids or af_brow_warp not in reparented_to_head:
             continue
@@ -2019,7 +2167,7 @@ def run_cubism_native_rigging(
     face_receipt = json.loads((rig_dir / "native_create_receipt.json").read_text(encoding="utf-8-sig"))
 
     connected_cmo3 = rig_dir / "NativeAutoFace_Connected.cmo3"
-    _reparent_static_head_tree(static_cmo3, body_receipt, face_receipt, connected_cmo3, log_fn=log_fn)
+    _reparent_static_head_tree(static_cmo3, body_receipt, face_receipt, connected_cmo3, prepared_cmo3=prepared_cmo3, log_fn=log_fn)
 
     # 4. Run Cubism native ONNX AutoFace motion (X/Y cardinals + 4 corners)
     if log_fn:

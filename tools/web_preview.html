@@ -594,7 +594,7 @@ function switchView(name) {
         window.__previewError = String(err);
       });
     } else if (typeof studioState.resizePreview === 'function') {
-      requestAnimationFrame(() => studioState.resizePreview());
+      studioState.resizePreview();
     }
   }
 }
@@ -2209,15 +2209,17 @@ async function initPreview() {
   const maxVergenceUnits = scleraSpan * 0.21;
   const matrix = new (req('math/cubismmatrix44').CubismMatrix44)();
   const view = { zoom: 1.0, panX: 0.0, panY: 0.0 };
+  const previewPane = $('#view-preview');
+  let sizeDirty = true, matrixDirty = true, lastDpr = 0;
 
-  function resizeCanvas() {
+  function resizeCanvas(dpr) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.round(rect.width * dpr), h = Math.round(rect.height * dpr);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w; canvas.height = h;
       renderer.setRenderTargetSize(w, h);
+      matrixDirty = true;
     }
   }
   function updateMatrix() {
@@ -2228,17 +2230,13 @@ async function initPreview() {
     ma[13] = (ch / 2 - oy) * s / unit + view.panY;
     renderer.setMvpMatrix(matrix);
   }
-  const syncStageSize = () => { resizeCanvas(); updateMatrix(); };
-  studioState.resizePreview = syncStageSize;
-  window.addEventListener('resize', syncStageSize);
-  if (typeof ResizeObserver !== 'undefined') {
-    const stageEl = $('#stageWrap');
-    if (stageEl) {
-      const ro = new ResizeObserver(() => syncStageSize());
-      ro.observe(stageEl);
-    }
+  const invalidateSize = () => { sizeDirty = true; };
+  studioState.resizePreview = invalidateSize;
+  window.addEventListener('resize', invalidateSize);
+  const canObserveSize = typeof ResizeObserver !== 'undefined';
+  if (canObserveSize) {
+    new ResizeObserver(invalidateSize).observe(canvas);
   }
-  requestAnimationFrame(syncStageSize);
 
   let dragging = false, lastX = 0, lastY = 0;
   canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
@@ -2246,11 +2244,19 @@ async function initPreview() {
     if (!dragging) return;
     view.panX += (e.clientX - lastX) / Math.max(1, canvas.clientWidth) * 2.2;
     view.panY -= (e.clientY - lastY) / Math.max(1, canvas.clientHeight) * 2.2;
+    matrixDirty = true;
     lastX = e.clientX; lastY = e.clientY;
   });
   canvas.addEventListener('pointerup', () => { dragging = false; });
-  canvas.addEventListener('wheel', e => { e.preventDefault(); view.zoom = clamp(view.zoom * (e.deltaY < 0 ? 1.08 : 0.92), 0.35, 5.0); }, { passive: false });
-  $('#btnResetView').onclick = () => { view.zoom = 1.0; view.panX = 0; view.panY = 0; };
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    view.zoom = clamp(view.zoom * (e.deltaY < 0 ? 1.08 : 0.92), 0.35, 5.0);
+    matrixDirty = true;
+  }, { passive: false });
+  $('#btnResetView').onclick = () => {
+    view.zoom = 1.0; view.panX = 0; view.panY = 0;
+    matrixDirty = true;
+  };
 
   $$('[data-bg]').forEach(btn => {
     btn.onclick = () => {
@@ -2479,8 +2485,18 @@ async function initPreview() {
   let prevMs = performance.now(), nextBlinkAt = performance.now() / 1000 + 2.8;
   function tick(nowMs) {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000)); prevMs = nowMs; const t = nowMs / 1000;
-    if ($('#view-preview').classList.contains('active')) {
-      resizeCanvas(); updateMatrix(); p.values.set(p.defaultValues);
+    if (previewPane.classList.contains('active')) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (sizeDirty || dpr !== lastDpr || !canObserveSize) {
+        resizeCanvas(dpr);
+        sizeDirty = false;
+        lastDpr = dpr;
+      }
+      if (matrixDirty) {
+        updateMatrix();
+        matrixDirty = false;
+      }
+      p.values.set(p.defaultValues);
       if (state.subtitleUntil && t > state.subtitleUntil) setSubtitle('');
       if (state.speakUntil && t > state.speakUntil) { state.speaking = false; state.speakUntil = 0; $('#chkSpeaking').checked = false; }
       if (state.motionMode && state.motionMode.kind === 'motion3') {
@@ -2709,6 +2725,11 @@ async function boot() {
   $('#globalDot').classList.add('ready');
   $('#globalStatus').textContent = health.model ? `在线 · 模型 ${health.model}` : '在线 · 生图工作台就绪';
 
+  const hashTab = location.hash.replace('#', '');
+  const initialTab = ['studio', 'preview'].includes(hashTab) ? hashTab : (health.default_tab || 'studio');
+  switchView(initialTab);
+  void refreshZeroGpuQuota();
+
   // Restore active project across browser refreshes, prioritizing any currently running server job!
   let savedProj = null;
   try { savedProj = localStorage.getItem('live2d_active_project') || null; } catch (e) {}
@@ -2727,7 +2748,7 @@ async function boot() {
     initialProject = savedProj;
   }
 
-  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(initialProject), loadModelList(), refreshZeroGpuQuota()]);
+  await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(initialProject), loadModelList()]);
   try {
     const savedBackend = localStorage.getItem('live2d_compute_backend');
     if (savedBackend && $('#selComputeBackend')) {
@@ -2747,9 +2768,6 @@ async function boot() {
     };
   } catch (e) {}
 
-  const hashTab = location.hash.replace('#', '');
-  const initialTab = ['studio', 'preview'].includes(hashTab) ? hashTab : (health.default_tab || 'studio');
-  switchView(initialTab);
   window.__studioReady = true;
 }
 

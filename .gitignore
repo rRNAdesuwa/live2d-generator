@@ -17,6 +17,7 @@ node_modules/
 input/
 workspace/
 output/
+tools/build_promo_video.py
 dist/
 runs/
 data/

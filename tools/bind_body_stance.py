@@ -138,7 +138,7 @@ class FullBodyStance:
     ANKLE_BAND = 0.035
     LEG_SEAM = 0.65
     YAW_RADIUS = 1.05
-    NECK_DEPTH = 0.35
+    NECK_DEPTH = 0.56
     CAMERA_HEIGHT = 0.25
     WAIST_BAND = 0.30
 
@@ -271,15 +271,30 @@ class FullBodyStance:
         """Evaluate exact 2-bone IK lower-body point (pelvis/skirt rigid, knees bent, boots locked to floor)."""
         if not self.standing:
             return x, y
+        pelvis, placed = self._place_legs(body_x, body_y, body_z)
+        return self._deform_lower_point(x, y, pelvis, placed)
+
+    def lower_body_keyform(self, points: np.ndarray, body_x: float, body_y: float, body_z: float) -> np.ndarray:
+        """Deform the whole grid using one pelvis and knee solution for this pose."""
+        if not self.standing:
+            return points.copy()
+        pelvis, placed = self._place_legs(body_x, body_y, body_z)
+        moved = np.empty_like(points)
+        for i, (x, y) in enumerate(points):
+            moved[i] = self._deform_lower_point(float(x), float(y), pelvis, placed)
+        return moved
+
+    def _place_legs(self, body_x: float, body_y: float, body_z: float):
         pose = self.pose_for(body_x, body_y, body_z)
         pelvis = self.solve_pelvis(pose)
-
         placed = []
         for lg in self.legs:
             hx, hy = pelvis.apply(lg.hip_x, lg.hip_y)
             kx, ky = self._solve_knee(lg, hx, hy, lg.ankle_x, lg.ankle_y, pose.knee_in)
             placed.append((hx, hy, kx, ky, lg.ankle_x, lg.ankle_y))
+        return pelvis, placed
 
+    def _deform_lower_point(self, x: float, y: float, pelvis: RigidPelvis, placed) -> tuple[float, float]:
         def on_leg(idx: int) -> tuple[float, float]:
             lg = self.legs[idx]
             hx, hy, kx, ky, ax, ay = placed[idx]
@@ -355,7 +370,7 @@ class FullBodyStance:
             )
             if abs(yaw) > 1e-9:
                 radius = self.torso.half_width * self.YAW_RADIUS
-                neck_t = _smooth((self.torso.shoulder_y + length * 0.05 - y) / (length * 0.22))
+                neck_t = _smooth((self.torso.shoulder_y + length * 0.08 - y) / (length * 0.45))
                 depth = radius * (self.tuning.torso_depth + (self.NECK_DEPTH - self.tuning.torso_depth) * neck_t)
                 u = (x - cx) / max(radius, 1e-6)
                 cam = self.tuning.turn_camera * length
@@ -544,6 +559,13 @@ def apply_full_body_stance(
             f"legs={len(stance.legs)}, legLen={stance.leg_length:.1f} (2-bone IK + 脚底锚定)"
         )
 
+    def _neutral_params(src) -> dict:
+        f0 = default_form_fn(doc, src)
+        for pdict, fnode in doc.forms(src):
+            if fnode is f0:
+                return dict(pdict)
+        return {}
+
     # 1. UPPER_BODY (Warp, root canvas space): 3x3 (ParamBodyAngleX, ParamBodyAngleY)
     #    3D elliptical torso turn + BodyY stretch/open + shared pelvis shift/sink/rise!
     ux_min, ux_max = float(upper_pts[:, 0].min()), float(upper_pts[:, 0].max())
@@ -551,6 +573,7 @@ def apply_full_body_stance(
     ux_span = max(ux_max - ux_min, 1e-3)
     uy_span = max(uy_max - uy_min, 1e-3)
 
+    upper_tpl = _neutral_params(upper_src)
     upper_cells = []
     for bx, by in itertools.product((-10.0, 0.0, 10.0), repeat=2):
         moved = np.empty_like(upper_pts)
@@ -560,7 +583,7 @@ def apply_full_body_stance(
             moved[i, 1] = ny
         upper_cells.append({
             "parameters": {"ParamBodyAngleX": bx, "ParamBodyAngleY": by},
-            "template_parameters": {},
+            "template_parameters": upper_tpl,
             "positions": moved.tolist(),
         })
     doc.apply({
@@ -578,6 +601,7 @@ def apply_full_body_stance(
     if body_y_id and body_y_id in existing and doc.source(body_y_id).tag == "CWarpDeformerSource":
         w2_src = doc.source(body_y_id)
         w2_pts = mesh_points(doc, default_form_fn(doc, w2_src))
+        w2_tpl = _neutral_params(w2_src)
         w2_xmin, w2_xmax = float(w2_pts[:, 0].min()), float(w2_pts[:, 0].max())
         w2_ymin, w2_ymax = float(w2_pts[:, 1].min()), float(w2_pts[:, 1].max())
         w2_xspan = max(w2_xmax - w2_xmin, 1e-3)
@@ -594,7 +618,7 @@ def apply_full_body_stance(
                 moved[i, 1] = float(v) + dy / uy_span
             w2_cells.append({
                 "parameters": {"ParamBodyAngleZ": bz},
-                "template_parameters": {},
+                "template_parameters": w2_tpl,
                 "positions": moved.tolist(),
             })
         doc.apply({
@@ -611,6 +635,7 @@ def apply_full_body_stance(
     if breath_id and breath_id in existing and doc.source(breath_id).tag == "CWarpDeformerSource":
         w3_src = doc.source(breath_id)
         w3_pts = mesh_points(doc, default_form_fn(doc, w3_src))
+        w3_tpl = _neutral_params(w3_src)
         # Exact composed span of Warp3 inside Warp2 inside Warp
         eff_x_span = ux_span * w2_xspan
         eff_y_span = uy_span * w2_yspan
@@ -627,7 +652,7 @@ def apply_full_body_stance(
                 moved[i, 1] = float(v) + dy / eff_y_span
             w3_cells.append({
                 "parameters": {"ParamBreath": br},
-                "template_parameters": {},
+                "template_parameters": w3_tpl,
                 "positions": moved.tolist(),
             })
         doc.apply({
@@ -642,16 +667,13 @@ def apply_full_body_stance(
     # 4. LOWER_BODY (Warp4, root canvas space): 3x3x3 = 27 keyforms on (BodyX, BodyY, BodyZ)!
     #    Pelvis & skirt match UPPER_BODY seamlessly; thighs & knees bend via 2-bone IK; boots stay 100% planted!
     if lower_src is not None and lower_pts is not None:
+        lower_tpl = _neutral_params(lower_src)
         lower_cells = []
         for bx, by, bz in itertools.product((-10.0, 0.0, 10.0), repeat=3):
-            moved = np.empty_like(lower_pts)
-            for i, (x, y) in enumerate(lower_pts):
-                nx, ny = stance.eval_lower_body_point(float(x), float(y), bx, by, bz)
-                moved[i, 0] = nx
-                moved[i, 1] = ny
+            moved = stance.lower_body_keyform(lower_pts, bx, by, bz)
             lower_cells.append({
                 "parameters": {"ParamBodyAngleX": bx, "ParamBodyAngleY": by, "ParamBodyAngleZ": bz},
-                "template_parameters": {},
+                "template_parameters": lower_tpl,
                 "positions": moved.tolist(),
             })
         doc.apply({

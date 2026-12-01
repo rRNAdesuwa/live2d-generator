@@ -456,7 +456,12 @@ def discover_models(extra_model: Path | None = None) -> list[dict]:
                 for m3 in rt_dir.glob('*.model3.json'):
                     if not _is_valid_runtime(m3):
                         continue
-                    verified = (fd / 'sdk_verify_ds' / 'sdk_verify_sheet.png').is_file() or (fd / 'sdk_verify_ds' / 'summary.json').is_file()
+                    verified = any(
+                        (vd / fname).is_file()
+                        for vd in fd.glob("sdk*verify*")
+                        if vd.is_dir()
+                        for fname in ("sdk_verify_sheet.png", "summary.json", "probe_receipt.json")
+                    )
                     mt = m3.stat().st_mtime
                     # Prefer verified final submissions; among verified (or unverified fallback), pick strictly newest
                     if (verified and not best_verified) or (verified == best_verified and mt > best_mtime):
