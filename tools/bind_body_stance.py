@@ -290,10 +290,7 @@ class FullBodyStance:
                     ]
                     for lg, pl in zip(self.legs, placed)
                 ], dtype=np.float64)
-                pelvis_t = (
-                    pelvis.origin_x, pelvis.origin_y, pelvis.dx, pelvis.dy,
-                    math.cos(pelvis.angle_rad), math.sin(pelvis.angle_rad),
-                )
+                pelvis_t = (pelvis.cx, pelvis.cy, pelvis.dx, pelvis.dy, pelvis.c, pelvis.s)
                 fast = _nf.eval_lower_body_ik_batch(
                     points, leg_data,
                     leg_length=self.leg_length, hip_attach_y=self.hip_attach_y,
@@ -615,10 +612,7 @@ def apply_full_body_stance(
             pelvis_tuple = None
             if stance.standing:
                 p_xf = stance.solve_pelvis(stance.pose_for(bx, by, 0.0))
-                pelvis_tuple = (
-                    p_xf.origin_x, p_xf.origin_y, p_xf.dx, p_xf.dy,
-                    math.cos(p_xf.angle_rad), math.sin(p_xf.angle_rad),
-                )
+                pelvis_tuple = (p_xf.cx, p_xf.cy, p_xf.dx, p_xf.dy, p_xf.c, p_xf.s)
             moved = _nf.eval_upper_body_xy_batch(
                 upper_pts, bx, by,
                 center_x=stance.torso.center_x, shoulder_y=stance.torso.shoulder_y,
@@ -671,10 +665,7 @@ def apply_full_body_stance(
                 pelvis_t = None
                 if stance.standing and abs(bz) >= 1e-6:
                     p_xf = stance.solve_pelvis(stance.pose_for(0.0, 0.0, bz))
-                    pelvis_t = (
-                        p_xf.origin_x, p_xf.origin_y, p_xf.dx, p_xf.dy,
-                        math.cos(p_xf.angle_rad), math.sin(p_xf.angle_rad),
-                    )
+                    pelvis_t = (p_xf.cx, p_xf.cy, p_xf.dx, p_xf.dy, p_xf.c, p_xf.s)
                 fast_z = _nf.eval_upper_body_z_batch(
                     w2_cx, w2_cy, bz,
                     shoulder_y=stance.torso.shoulder_y, waist_y=stance.torso.waist_y,
