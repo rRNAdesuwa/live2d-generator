@@ -258,7 +258,15 @@ def apply_resolution_adaptive_blur(
         return img
     down_ratio = 1.0 / float(px_per_canon)  # canonical pixels per target canvas pixel
     sigma = float(np.clip(blur_strength * down_ratio, 0.45, 4.2))
-    arr = np.asarray(img.convert("RGBA")).astype(np.float32)
+    rgba_u8 = np.asarray(img.convert("RGBA"), dtype=np.uint8)
+    try:
+        import native_fast as _nf
+        fast_out = _nf.premul_gaussian_blur_rgba(rgba_u8, sigma=sigma, blur_alpha=blur_alpha)
+        if fast_out is not None:
+            return Image.fromarray(fast_out, mode="RGBA")
+    except Exception:
+        pass
+    arr = rgba_u8.astype(np.float32)
     rgb = arr[..., :3]
     a = arr[..., 3:4] / 255.0
 

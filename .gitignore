@@ -33,6 +33,24 @@ assets/library/mouths/source_psd_9views/
 assets/library/rig_templates/
 assets/library/inventory.json
 
+# Compiled native acceleration binaries (rebuild via `python native/build_native.py`)
+native/*.dll
+native/*.so
+native/*.dylib
+native/*.obj
+native/*.exp
+native/*.lib
+
+# Local promo video & one-off LoRA training/dataset scratch scripts
+tools/build_otomad_*.py
+tools/render_otomad_clips.py
+tools/qc_live2d_pairs.py
+tools/fill_live2d_teacher_cache.py
+tools/live2d_torso_neck_extractor.py
+tools/eval_neck_lora_all.py
+tools/train_seethrough_*.py
+tools/test_rig_geometry.py
+
 # Python bytecode
 __pycache__/
 *.pyc

@@ -462,6 +462,10 @@ def measure_character_stance(doc, existing: set[str], upper_pts: np.ndarray, low
 
     if neck:
         shoulder_y = max(shoulder_y, neck[3] + 0.04 * (top[3] - top[1] if top else (uy1 - uy0)))
+    elif face and top:
+        # When neck is natively welded into topwear (no separate Native_neck), top[1] is the top of the neck;
+        # anchor shoulder_y cleanly below the chin so collar+neck move rigidly with the upper torso!
+        shoulder_y = max(shoulder_y, face[3] + 0.22 * (face[3] - face[1]))
 
     if bot and top:
         # Waist seam where topwear meets bottomwear/skirt
@@ -574,13 +578,39 @@ def apply_full_body_stance(
     uy_span = max(uy_max - uy_min, 1e-3)
 
     upper_tpl = _neutral_params(upper_src)
+    try:
+        import native_fast as _nf
+    except Exception:
+        _nf = None
     upper_cells = []
     for bx, by in itertools.product((-10.0, 0.0, 10.0), repeat=2):
-        moved = np.empty_like(upper_pts)
-        for i, (x, y) in enumerate(upper_pts):
-            nx, ny = stance.eval_upper_body_xy(float(x), float(y), bx, by)
-            moved[i, 0] = nx
-            moved[i, 1] = ny
+        moved = None
+        if _nf is not None:
+            pelvis_tuple = None
+            if stance.standing:
+                p_xf = stance.solve_pelvis(stance.pose_for(bx, by, 0.0))
+                pelvis_tuple = (
+                    p_xf.origin_x, p_xf.origin_y, p_xf.dx, p_xf.dy,
+                    math.cos(p_xf.angle_rad), math.sin(p_xf.angle_rad),
+                )
+            moved = _nf.eval_upper_body_xy_batch(
+                upper_pts, bx, by,
+                center_x=stance.torso.center_x, shoulder_y=stance.torso.shoulder_y,
+                waist_y=stance.torso.waist_y, half_width=stance.torso.half_width,
+                turn_degrees=stance.tuning.turn_degrees, turn_fade=stance.tuning.turn_fade,
+                torso_depth=stance.tuning.torso_depth, neck_depth=stance.NECK_DEPTH,
+                turn_camera=stance.tuning.turn_camera, yaw_radius=stance.YAW_RADIUS,
+                camera_height=stance.CAMERA_HEIGHT, waist_band=stance.WAIST_BAND,
+                open_shorten=stance.tuning.open_shorten, open_widen=stance.tuning.open_widen,
+                stand_stretch=stance.tuning.stand_stretch, stand_narrow=stance.tuning.stand_narrow,
+                pelvis=pelvis_tuple,
+            )
+        if moved is None:
+            moved = np.empty_like(upper_pts)
+            for i, (x, y) in enumerate(upper_pts):
+                nx, ny = stance.eval_upper_body_xy(float(x), float(y), bx, by)
+                moved[i, 0] = nx
+                moved[i, 1] = ny
         upper_cells.append({
             "parameters": {"ParamBodyAngleX": bx, "ParamBodyAngleY": by},
             "template_parameters": upper_tpl,

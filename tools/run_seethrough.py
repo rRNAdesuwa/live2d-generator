@@ -31,16 +31,24 @@ def main():
     if version!='df019de5129d6c4b406587a14c3501669441a783': raise ValueError('Pinned SeeThrough source version changed; review and start a new run')
     env=os.environ.copy(); env.update(HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',HF_HOME=str(ROOT/'.local/cache/see-through-hf'),TORCH_HOME=str(ROOT/'.local/cache/see-through-torch'),XDG_CACHE_HOME=str(ROOT/'.local/cache/see-through'),PYTHONPYCACHEPREFIX=str(ROOT/'.local/cache/see-through-pycache'))
     env['PYTHONPATH']=str(ROOT/'vendor/see-through/common')+os.pathsep+str(ROOT/'vendor/see-through')
-    cmd=[str(ROOT/'.local/see-through-env/Scripts/python.exe'),str(ROOT/'vendor/see-through/inference/scripts/inference_psd.py'),'--srcp',str(src),'--save_dir',str(out),'--repo_id_layerdiff',str(ROOT/'models/see-through/layerdiff'),'--repo_id_depth',str(ROOT/'models/see-through/depth'),'--tblr_split','--group_offload','--resolution',str(a.resolution),'--inference_steps',str(a.steps),'--seed',str(a.seed)]
+    lora_v4 = ROOT / 'models/see-through/loras/seethrough_v4_neck_body_final.safetensors'
+    lora_w = lora_v4 if lora_v4.is_file() else (ROOT / 'models/see-through/loras/seethrough_v3_neck_body_final.safetensors')
+    use_merge_lora = (os.environ.get('LIVE2D_SEETHROUGH_MERGE_LORA', '1').strip().lower() not in ('0', 'false', 'no', 'off')) and lora_w.is_file()
+    if use_merge_lora:
+        cmd=[str(ROOT/'.local/see-through-env/Scripts/python.exe'),'-B',str(ROOT/'tools/seethrough_merge_lora.py'),'--input',str(src),'--output',str(out),'--lora',str(lora_w),'--full','--resolution',str(a.resolution),'--inference_steps',str(a.steps),'--seed',str(a.seed)]
+        cwd_run = ROOT
+    else:
+        cmd=[str(ROOT/'.local/see-through-env/Scripts/python.exe'),str(ROOT/'vendor/see-through/inference/scripts/inference_psd.py'),'--srcp',str(src),'--save_dir',str(out),'--repo_id_layerdiff',str(ROOT/'models/see-through/layerdiff'),'--repo_id_depth',str(ROOT/'models/see-through/depth'),'--tblr_split','--group_offload','--resolution',str(a.resolution),'--inference_steps',str(a.steps),'--seed',str(a.seed)]
+        cwd_run = ROOT/'vendor/see-through'
     out.mkdir(parents=True,exist_ok=True)
-    rec={'input':str(src),'input_sha256':sha(src),'argv':cmd,'source_commit':version,'status':'running','started_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'peak_vram_bytes':None,'frozen_docs':frozen_snapshot}
+    rec={'input':str(src),'input_sha256':sha(src),'argv':cmd,'source_commit':version,'merge_lora':use_merge_lora,'status':'running','started_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'peak_vram_bytes':None,'frozen_docs':frozen_snapshot}
     rp=out/'execution-receipt.json'; rp.write_text(json.dumps(rec,indent=2),encoding='utf-8'); start=time.monotonic()
     with (out/'inference.log').open('w',encoding='utf-8') as log:
-        result=subprocess.run(cmd,cwd=ROOT/'vendor/see-through',env=env,stdout=log,stderr=subprocess.STDOUT)
+        result=subprocess.run(cmd,cwd=cwd_run,env=env,stdout=log,stderr=subprocess.STDOUT)
     unchanged=verify_frozen_docs(ROOT)['bundle_sha256']==frozen_snapshot['bundle_sha256']
     rec.update(status='completed' if result.returncode==0 and unchanged else 'failed',returncode=result.returncode,elapsed_seconds=time.monotonic()-start,finished_at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),frozen_docs_unchanged=unchanged)
     if not unchanged: rec['returncode']=1
-    rp.write_text(json.dumps(rec,indent=2),encoding='utf-8'); print(json.dumps({'status':rec['status'],'returncode':rec['returncode']})); return rec['returncode']
+    rp.write_text(json.dumps(rec,indent=2),encoding='utf-8'); print(json.dumps({'status':rec['status'],'returncode':rec['returncode'],'merge_lora':use_merge_lora})); return rec['returncode']
 if __name__=='__main__':
     try: sys.exit(main())
     except Exception as e: print('STOP: '+str(e),file=sys.stderr); sys.exit(1)

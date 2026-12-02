@@ -292,7 +292,15 @@ def load_merge_lora(
 def clean_lora_alpha_haze(rgba: "np.ndarray", solid_thresh: int = 110, keep_r: int = 4, fade_r: int = 10, min_solid_area: int = 12) -> "np.ndarray":
     """Remove detached low-alpha diffusion background haze (common at 1280px with LoRA)
     while keeping 100% of real opaque surfaces and their smooth anti-aliased silhouettes untouched.
+    Uses the C++20/OpenMP kernel when compiled, falling back transparently to OpenCV.
     """
+    try:
+        import native_fast as _nf
+        fast_out = _nf.clean_alpha_haze_rgba(rgba, solid_thresh=solid_thresh, keep_r=float(keep_r), fade_r=float(fade_r), min_solid_area=min_solid_area)
+        if fast_out is not None:
+            return fast_out
+    except Exception:
+        pass
     import cv2
     import numpy as np
 

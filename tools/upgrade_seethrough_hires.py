@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -29,6 +30,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
+
+try:
+    import native_fast as _native_fast
+except Exception:
+    _native_fast = None
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ESRGAN = ROOT / "models/upscalers/RealESRGAN_x4plus_anime_6B.pth"
@@ -110,6 +116,10 @@ def load_esrgan(weights_path: Path, device: str = "cuda") -> tuple[RRDBNet, torc
 
 def bleed_rgb_into_transparent(rgba: np.ndarray) -> np.ndarray:
     """Voronoi-bleed opaque edge RGB into transparent region so SR produces zero dark/white halos."""
+    if _native_fast is not None:
+        fast_rgb = _native_fast.voronoi_bleed_rgba(rgba, alpha_thresh=12, semi_thresh=40)
+        if fast_rgb is not None:
+            return fast_rgb
     rgb = rgba[..., :3].astype(np.float32)
     a = rgba[..., 3]
     mask = a > 12
@@ -202,21 +212,34 @@ def place_native_head(
     factor = float(receipt["group_to_body"]["scale"]) * s
     offset = [float(v) * s for v in receipt["group_to_body"]["translation"]]
     placed: dict[str, int] = {}
-    for tag in tags:
+
+    def _place_one(tag: str) -> tuple[str, int] | None:
         raw_p = raw_head_dir / f"{tag}.png"
         if not raw_p.is_file():
-            continue
+            return None
         part = Image.open(raw_p).convert("RGBA")
         if int((np.asarray(part)[..., 3] > 16).sum()) == 0:
-            continue
+            return None
         aligned = part.transform(
             (canvas_size, canvas_size),
             Image.Transform.AFFINE,
             (1.0 / factor, 0, -offset[0] / factor, 0, 1.0 / factor, -offset[1] / factor),
             resample=Image.Resampling.BICUBIC,
         )
-        aligned.save(dst_qwen_dir / f"{tag}.png")
-        placed[tag] = int((np.asarray(aligned)[..., 3] > 16).sum())
+        aligned.save(dst_qwen_dir / f"{tag}.png", compress_level=4)
+        return tag, int((np.asarray(aligned)[..., 3] > 16).sum())
+
+    max_workers = min(len(tags), max(1, (os.cpu_count() or 4)))
+    if max_workers > 1:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for item in pool.map(_place_one, tags):
+                if item is not None:
+                    placed[item[0]] = item[1]
+    else:
+        for tag in tags:
+            item = _place_one(tag)
+            if item is not None:
+                placed[item[0]] = item[1]
     return placed
 
 
@@ -285,12 +308,16 @@ def main() -> int:
         if not sp.is_file():
             continue
         up = upscale_layer(sp, args.canvas_size, net=net, dtype=dtype, device=args.device)
-        up.save(args.out_qwen_dir / f"{tag}.png")
+        up.save(args.out_qwen_dir / f"{tag}.png", compress_level=4)
 
-    for dp in args.src_qwen_dir.glob("*_depth.png"):
-        Image.open(dp).convert("L").resize((args.canvas_size, args.canvas_size), Image.Resampling.BILINEAR).save(
-            args.out_qwen_dir / dp.name
-        )
+    depth_paths = list(args.src_qwen_dir.glob("*_depth.png"))
+    if depth_paths:
+        def _upscale_depth(dp: Path) -> None:
+            Image.open(dp).convert("L").resize((args.canvas_size, args.canvas_size), Image.Resampling.BILINEAR).save(
+                args.out_qwen_dir / dp.name, compress_level=4
+            )
+        with ThreadPoolExecutor(max_workers=min(len(depth_paths), max(1, (os.cpu_count() or 4)))) as pool:
+            list(pool.map(_upscale_depth, depth_paths))
 
     if net is not None:
         del net

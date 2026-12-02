@@ -401,7 +401,14 @@ def inspect_split_layers(project_dir: Path, attempt: int) -> dict:
 
     fw_px = int((layers.get("footwear") or {}).get("px") or 0)
     lw_bbox = (layers.get("legwear") or {}).get("bbox")
-    footwear_missing_warning = bool(fw_px < 150 and lw_bbox is not None)
+    merge_rcpt_p = qwen_dir / "merge_lora_receipt.json"
+    merged_leg_active = False
+    if merge_rcpt_p.is_file():
+        try:
+            merged_leg_active = bool(json.loads(merge_rcpt_p.read_text(encoding="utf-8")).get("merge_leg_prompt"))
+        except Exception:
+            merged_leg_active = False
+    footwear_missing_warning = bool((not merged_leg_active) and fw_px < 150 and lw_bbox is not None)
 
     return {
         "ok": True,
@@ -608,6 +615,7 @@ def _merge_leg_and_footwear_occlusion_aware(
     """
     import cv2
     from PIL import ImageChops
+    import cv2
     from scipy.ndimage import gaussian_filter
 
     cw, ch = canvas_size
@@ -694,6 +702,168 @@ def _merge_leg_and_footwear_occlusion_aware(
             merged.paste(Image.fromarray(np.clip(np.round(tile), 0, 255).astype(np.uint8)), (x, y))
     merged.save(out_p)
     return out_p
+
+
+def _extend_welded_neck_under_chin(
+    topwear_p: Path,
+    face_p: Path,
+    out_p: Path,
+) -> tuple[Path, int]:
+    """When SeeThrough Neck+Body LoRA welds the neck into `topwear.png` (so `neck.png` is absent),
+    verify that `topwear.png` extends high enough behind `face.png` (>= 0.30 * face_h above chin_y).
+    If a choker or tight collar clipped the top of the neck near chin_y, smoothly extend a skin-matched
+    neck column upward BEHIND `topwear.png` (invisible at neutral because `face.png` sits on top,
+    eliminating any chin-neck gap during `turn_U` / `head_roll_Z`).
+    """
+    if not topwear_p.is_file() or not face_p.is_file():
+        return topwear_p, 0
+    tw = np.asarray(Image.open(topwear_p).convert("RGBA"))
+    fc = np.asarray(Image.open(face_p).convert("RGBA"))
+    ch, cw = tw.shape[:2]
+    fys, fxs = np.where(fc[..., 3] > 32)
+    if not fxs.size:
+        return topwear_p, 0
+    fx0, fx1 = int(fxs.min()), int(fxs.max())
+    fy0, fy1 = int(fys.min()), int(fys.max())
+    face_w = max(40.0, float(fx1 - fx0))
+    face_h = max(40.0, float(fy1 - fy0))
+    face_cx = 0.5 * (fx0 + fx1)
+
+    bx0 = max(0, int(round(face_cx - 0.30 * face_w)))
+    bx1 = min(cw, int(round(face_cx + 0.30 * face_w)))
+    band_a = tw[:, bx0:bx1, 3] > 128
+    tys, _ = np.where(band_a)
+    if not tys.size:
+        return topwear_p, 0
+    tw_top_y = int(tys.min())
+    target_top_y = max(fy0 + int(0.45 * face_h), fy1 - int(0.32 * face_h))
+    if tw_top_y <= target_top_y:
+        return topwear_p, 0
+
+    # Measure neck width right around tw_top_y (clamped safely narrower than jaw)
+    sy0 = tw_top_y
+    sy1 = min(ch, tw_top_y + max(16, int(0.14 * face_h)))
+    sub_ys, sub_xs = np.where(tw[sy0:sy1, bx0:bx1, 3] > 128)
+    if sub_xs.size >= 16:
+        nx0 = bx0 + int(np.percentile(sub_xs, 5))
+        nx1 = bx0 + int(np.percentile(sub_xs, 95))
+    else:
+        nx0 = int(round(face_cx - 0.21 * face_w))
+        nx1 = int(round(face_cx + 0.21 * face_w))
+    half_w = np.clip(0.5 * (nx1 - nx0), 0.16 * face_w, 0.28 * face_w)
+    nx_c = 0.5 * (nx0 + nx1) if (nx1 > nx0) else face_cx
+    nx0 = max(0, int(round(nx_c - half_w)))
+    nx1 = min(cw, int(round(nx_c + half_w)))
+
+    # Sample true lower-face skin color right above chin (slightly shaded for natural under-chin neck)
+    cy0 = max(fy0, fy1 - int(0.18 * face_h))
+    cy1 = max(cy0 + 4, fy1 - int(0.04 * face_h))
+    cx0 = max(fx0, int(round(face_cx - 0.22 * face_w)))
+    cx1 = min(fx1, int(round(face_cx + 0.22 * face_w)))
+    patch = fc[cy0:cy1, cx0:cx1]
+    valid = (patch[..., 3] > 200) & (patch[..., 0] > 150) & (patch[..., 1] > 110)
+    if valid.any():
+        skin = np.median(patch[valid, :3], axis=0).astype(np.float32)
+    else:
+        skin = np.array([246.0, 224.0, 214.0], dtype=np.float32)
+    neck_rgb = np.clip(skin * np.array([0.95, 0.92, 0.91], dtype=np.float32), 0, 255)
+    edge_rgb = np.clip(skin * np.array([0.62, 0.52, 0.50], dtype=np.float32), 0, 255)
+
+    ext_bot = min(ch, tw_top_y + max(18, int(0.10 * face_h)))
+    ext = np.zeros((ch, cw, 4), dtype=np.uint8)
+    edge_w = max(2, int(round(face_w * 0.012)))
+    for y in range(target_top_y, ext_bot):
+        # Soft vertical shadow darker near chin
+        t = (y - target_top_y) / max(1.0, float(ext_bot - target_top_y))
+        shade = 0.92 + 0.08 * t
+        col = np.clip(neck_rgb * shade, 0, 255).astype(np.uint8)
+        ext[y, nx0:nx1, :3] = col
+        ext[y, nx0:nx1, 3] = 255
+        ext[y, nx0:min(nx1, nx0 + edge_w), :3] = edge_rgb.astype(np.uint8)
+        ext[y, max(nx0, nx1 - edge_w):nx1, :3] = edge_rgb.astype(np.uint8)
+    # Feather top edge smoothly (4px) and clip strictly inside face X-envelope so it never pokes out sides
+    fade_h = max(6, int(0.03 * face_h))
+    for k in range(fade_h):
+        yy = target_top_y + k
+        if yy < ext_bot:
+            ext[yy, nx0:nx1, 3] = int(round(255.0 * (k + 1) / float(fade_h)))
+
+    # Composite original topwear OVER neck extension (preserves 100% of choker/collar/existing neck pixels)
+    base_im = Image.fromarray(ext, "RGBA")
+    base_im.alpha_composite(Image.fromarray(tw, "RGBA"))
+    base_im.save(out_p)
+    return out_p, int(tw_top_y - target_top_y)
+
+
+def _split_headwear_by_reference_occlusion(
+    hw_p: Path,
+    src_img_p: Path,
+    head_layers: list[Path],
+    back_out: Path,
+    front_out: Path,
+) -> tuple[Path | None, Path]:
+    """Automatically split headwear into front (above front_hair, e.g. visible brim/hairpins/ribbons)
+    and occluded rear body (`hat_lining`, behind back_hair/face/front_hair, e.g. behind-bangs beret dome)
+    by comparing RGB distance against the original reference `src_img.png` in overlap regions.
+    Returns `(back_out_or_None, front_out_or_hw_p)`.
+    """
+    import cv2
+    from scipy.ndimage import gaussian_filter
+
+    if not hw_p.is_file() or not src_img_p.is_file():
+        return None, hw_p
+    hw_im = Image.open(hw_p).convert("RGBA")
+    cw, ch = hw_im.size
+    hw = np.asarray(hw_im, dtype=np.float32)
+    hw_a = hw[..., 3] > 24
+    if int(hw_a.sum()) < 64:
+        return None, hw_p
+
+    # Composite head layers (back hair -> face -> eyes -> brow -> front hair)
+    head_comp = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    for lp in head_layers:
+        if lp is not None and lp.is_file():
+            im = Image.open(lp).convert("RGBA")
+            if im.size == (cw, ch):
+                head_comp.alpha_composite(im)
+    hc = np.asarray(head_comp, dtype=np.float32)
+    ov = hw_a & (hc[..., 3] > 48)
+    if int(ov.sum()) < 1500:
+        return None, hw_p
+
+    src = np.asarray(Image.open(src_img_p).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS), dtype=np.float32)
+    d_hw = np.mean(np.abs(hw[..., :3] - src), axis=-1)
+    d_hc = np.mean(np.abs(hc[..., :3] - src), axis=-1)
+    # Pixel is occluded behind head/hair if head_comp clearly matches src_img better than headwear
+    occ_raw = ov & (d_hc + 10.0 < d_hw)
+    occ_px = int(occ_raw.sum())
+    if occ_px < 1500:
+        return None, hw_p
+
+    # Clean tiny speckles, expand 5px along occluded rim where head_comp clearly matches src (eliminates 2px ghost edge lines over face/eyes)
+    ker_size = max(5, int(round(cw / 640.0 * 3)) | 1)
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ker_size, ker_size))
+    m = cv2.morphologyEx(occ_raw.astype(np.uint8), cv2.MORPH_CLOSE, ker)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, ker)
+    ker_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(7, ker_size * 2 + 1), max(7, ker_size * 2 + 1)))
+    m_dil = cv2.dilate(m, ker_exp)
+    # Only accept the expanded border where headwear does NOT clearly match src (keeps crisp hairpins/ribbons untouched!)
+    m = np.where((m > 0) | ((m_dil > 0) & ov & (d_hc < 24.0) & (d_hw > 20.0)), 1, 0).astype(np.uint8)
+    if int(m.sum()) < 1500:
+        return None, hw_p
+    # Also extend mask across transparent empty pixels adjacent to occluded rim so gaussian_filter never leaves a faint rim fringe
+    m_pad = np.where((m > 0) | ((~hw_a) & (m_dil > 0)), 1, 0).astype(np.uint8)
+    sigma = max(1.2, cw / 1600.0)
+    w_back = np.clip(gaussian_filter(m_pad.astype(np.float32), sigma=sigma), 0.0, 1.0)
+    w_front = 1.0 - w_back
+
+    back_arr = hw.copy()
+    back_arr[..., 3] = np.clip(np.round(hw[..., 3] * w_back), 0, 255)
+    front_arr = hw.copy()
+    front_arr[..., 3] = np.clip(np.round(hw[..., 3] * w_front), 0, 255)
+    Image.fromarray(back_arr.astype(np.uint8), "RGBA").save(back_out)
+    Image.fromarray(front_arr.astype(np.uint8), "RGBA").save(front_out)
+    return back_out, front_out
 
 
 def _split_neckwear_back_front(
@@ -1205,27 +1375,41 @@ def build_psd_and_materials(
         ("hair_front", "HAIR", pick_layer("front hair.png"), 640),
     ])
 
+    hw_p: Path | None = None
     if hires_active:
         hw_p = (pick_layer("hat_front.png") if split_hat_lining else None) or pick_layer("headwear.png")
-        if hw_p is not None:
-            hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
-            if rem > 0 and log_fn:
-                log_fn(f"[AutoAgent] 已自动清除 4K 头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
-            plan_specs.append(("headwear", "HAIR", hw_p, 720))
     elif use_refined_headwear:
         hw_p = (_resolve_hat_file(hat_dir, "hat_front.png") if split_hat_lining else None) or _resolve_hat_file(hat_dir, "headwear.png")
-        if hw_p is not None:
-            hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
-            if rem > 0 and log_fn:
-                log_fn(f"[AutoAgent] 已自动清除头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
-            plan_specs.append(("headwear", "HAIR", hw_p, 720))
     else:
         hw_p = pick_layer("headwear.png")
-        if hw_p is not None:
-            hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
-            if rem > 0 and log_fn:
-                log_fn(f"[AutoAgent] 已自动清除头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
-            plan_specs.append(("headwear", "HAIR", hw_p, 720))
+
+    if hw_p is not None:
+        hw_p, rem = _clean_floating_bg_artifacts(hw_p, qwen_png)
+        if rem > 0 and log_fn:
+            log_fn(f"[AutoAgent] 已自动清除头饰层漂浮背景幻觉杂块: {rem}px -> {hw_p.name}")
+        # Auto occlusion-aware headwear split (prevents behind-bangs berets/headbands from covering face/eyes!)
+        if not any(s[0] == "hat_lining" for s in plan_specs):
+            src_ref_p = split_root / "qwen/src_img.png"
+            head_stack = [
+                pick_layer("back hair.png"),
+                face_src,
+                pick_layer("eyewhite.png"),
+                iris_src_p,
+                pick_layer("eyelash.png"),
+                brow_src_p,
+                pick_layer("front hair.png"),
+            ]
+            hw_back_out = split_root / (f"hat_back_occ_{hires_canvas}.png" if hires_active else "hat_back_occ_auto.png")
+            hw_front_out = split_root / (f"hat_front_occ_{hires_canvas}.png" if hires_active else "hat_front_occ_auto.png")
+            occ_back, occ_front = _split_headwear_by_reference_occlusion(
+                hw_p, src_ref_p, head_stack, hw_back_out, hw_front_out
+            )
+            if occ_back is not None:
+                plan_specs.append(("hat_lining", "HAIR", occ_back, 100))
+                hw_p = occ_front
+                if log_fn:
+                    log_fn(f"[AutoAgent] 检测到头饰存在被脸/刘海遮挡的脑后帽体，已按原图遮挡关系自动拆分为后帽体(hat_lining=100) + 前帽饰(headwear=720)。")
+        plan_specs.append(("headwear", "HAIR", hw_p, 720))
     plan_specs.append(("objects", "BODY", objects_p, 750))
     # Sort strictly back-to-front by draw_order
     plan_specs.sort(key=lambda item: item[3])
