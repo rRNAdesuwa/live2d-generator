@@ -117,51 +117,59 @@ def trim_face_scalp(
     # Cap crown top with a natural rounded forehead arch (higher at center for bang gaps,
     # smoothly curving down at temples so ±30° head turns never expose temple corners!)
     y_crown_limit = max(y_forehead_cap, y_hf_top + max(12, inward_margin_px * 2))
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     face_cx = 0.5 * (x_face_l + x_face_r)
     face_hw = max(20.0, 0.5 * (x_face_r - x_face_l))
-    nx_face = np.clip((xx - face_cx) / face_hw, -1.5, 1.5)
     arch_drop = max(14.0, 0.36 * (y_brow_bot - y_crown_limit))
-    y_arch_limit = y_crown_limit + arch_drop * (nx_face ** 2)
-    hf_safe[yy < y_arch_limit] = 0
 
     # Back-hair coverage (dilate slightly by 4px so feather reaches cleanly behind back_hair border)
     hb_mask = (hba > 32).astype(np.uint8)
     hb_cov = cv2.dilate(hb_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
 
     # Measure pre-trim scalp protrusion OUTSIDE front_hair hull over back_hair
-    exposed_before = (fa > 20) & (hf_hull == 0) & (hba > 128) & (yy < y_ew_top)
-    exposed_before_px = int(exposed_before.sum())
+    exposed_before_px = int(((fa[:y_ew_top] > 20) & (hf_hull[:y_ew_top] == 0) & (hba[:y_ew_top] > 128)).sum())
 
-    # Build removal region: ONLY above eye line, ONLY where back_hair exists (never hurts bare foreheads),
-    # and OUTSIDE the safe eroded front_hair hull!
-    keep_upper = np.ones((h, w), dtype=np.float32)
-    remove_bin = ((hb_cov > 0) & (hf_safe == 0) & (yy < y_ew_top + 2)).astype(np.uint8)
+    native_res = None
+    try:
+        import native_fast as _nf
+        native_res = _nf.trim_face_scalp_rgba(
+            face, hf_safe, hb_cov,
+            face_cx=face_cx, face_hw=face_hw, y_crown_limit=float(y_crown_limit),
+            arch_drop=arch_drop, y_brow_bot=y_brow_bot, y_ew_top=y_ew_top,
+            feather_px=float(feather_px),
+        )
+    except Exception:
+        native_res = None
 
-    # Smooth feather distance from remove_bin boundary
-    if feather_px > 0.5:
-        # signed-like smooth transition: pixels deep in remove_bin -> 0, pixels outside -> 1
-        dist_out = cv2.distanceTransform(1 - remove_bin, cv2.DIST_L2, 5)
-        # ramp from 0 at boundary to 1 at feather_px inside keep zone, also blur slightly
-        keep_upper = np.clip(dist_out / float(feather_px), 0.0, 1.0)
-        keep_upper = cv2.GaussianBlur(keep_upper, (0, 0), sigmaX=max(0.8, feather_px * 0.45))
+    if native_res is not None:
+        trimmed, trimmed_px = native_res
+        new_a = trimmed[..., 3]
+    else:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        nx_face = np.clip((xx - face_cx) / face_hw, -1.5, 1.5)
+        y_arch_limit = y_crown_limit + arch_drop * (nx_face ** 2)
+        hf_safe[yy < y_arch_limit] = 0
 
-    # Blend smoothly back to 1.0 at cheek/eye line so cheeks & eyes are 100% preserved
-    cheek_blend = _smoothstep(float(y_brow_bot - 4), float(y_ew_top + 4), yy)
-    final_keep = np.maximum(keep_upper, cheek_blend)
+        keep_upper = np.ones((h, w), dtype=np.float32)
+        remove_bin = ((hb_cov > 0) & (hf_safe == 0) & (yy < y_ew_top + 2)).astype(np.uint8)
 
-    trimmed = face.copy()
-    new_a = np.round(fa.astype(np.float32) * final_keep).astype(np.uint8)
-    trimmed[..., 3] = new_a
-    # Zero RGB where fully transparent to avoid fringe halos in texture mipmaps
-    trimmed[new_a == 0, :3] = 0
+        if feather_px > 0.5:
+            dist_out = cv2.distanceTransform(1 - remove_bin, cv2.DIST_L2, 5)
+            keep_upper = np.clip(dist_out / float(feather_px), 0.0, 1.0)
+            keep_upper = cv2.GaussianBlur(keep_upper, (0, 0), sigmaX=max(0.8, feather_px * 0.45))
+
+        cheek_blend = _smoothstep(float(y_brow_bot - 4), float(y_ew_top + 4), yy)
+        final_keep = np.maximum(keep_upper, cheek_blend)
+
+        trimmed = face.copy()
+        new_a = np.round(fa.astype(np.float32) * final_keep).astype(np.uint8)
+        trimmed[..., 3] = new_a
+        trimmed[new_a == 0, :3] = 0
+        trimmed_px = int(((fa > 20) & (new_a <= 20)).sum())
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(trimmed, mode="RGBA").save(output_png)
+    Image.fromarray(trimmed, mode="RGBA").save(output_png, compress_level=4)
 
-    exposed_after = (new_a > 20) & (hf_hull == 0) & (hba > 128) & (yy < y_ew_top)
-    exposed_after_px = int(exposed_after.sum())
-    trimmed_px = int(((fa > 20) & (new_a <= 20)).sum())
+    exposed_after_px = int(((new_a[:y_ew_top] > 20) & (hf_hull[:y_ew_top] == 0) & (hba[:y_ew_top] > 128)).sum())
 
     t_ys, t_xs = np.where(new_a > 20)
     bbox_before = [x_face_l, y_face_top, x_face_r, y_face_bot]

@@ -103,51 +103,61 @@ def _complete_single_iris(crop_rgba: np.ndarray, pad: int, min_aspect: float = 1
         interior = a > 120
     if not interior.any():
         interior = mask
-    inv_int = (~interior).astype(np.uint8)
-    _, labels = cv2.distanceTransformWithLabels(inv_int, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL)
-    sys_s, sxs_s = np.where(interior)
-    bled = rgb_f.copy()
-    bg = ~interior
-    idx = labels[bg] - 1
-    bled[bg] = rgb_f[sys_s[idx], sxs_s[idx]]
-    bled_smooth = cv2.GaussianBlur(bled, (0, 0), sigmaX=max(1.4, rx * 0.07))
 
-    # Build elliptical field: r_e <= 1.0 is inside the completed oval
-    r_e = np.sqrt(((xx - cx) / max(1.0, rx * 1.01)) ** 2 + ((yy - cy_fit) / max(1.0, ry_fit)) ** 2)
-    aa_px = max(1.5, rx * 0.045)
-    aa_r = aa_px / max(1.0, 0.5 * (rx + ry_fit))
-    oval_alpha = np.clip((1.0 + 0.5 * aa_r - r_e) / max(1e-4, aa_r), 0.0, 1.0)
+    out = None
+    try:
+        import native_fast as _nf
+        out = _nf.complete_iris_oval_blend(
+            crop_rgba, interior.astype(np.uint8),
+            cx=cx, cy_fit=cy_fit, rx=rx, ry_fit=ry_fit,
+            y0=float(y0), y1=float(y1), cur_h=float(cur_h),
+            top_clipped=bool(top_clipped), bot_clipped=bool(bot_clipped),
+            rim_rgb=rim_rgb,
+        )
+    except Exception:
+        out = None
 
-    # Crisp thin outer rim matching natural anime iris outline (r_e in [0.85..1.0]) + gentle upper shading
-    rim_t = np.clip((r_e - 0.85) / 0.14, 0.0, 1.0) ** 1.3
-    top_shade = np.clip((y0 + cur_h * 0.18 - yy) / max(1.0, ry_fit * 1.15), 0.0, 1.0) * 0.18
-    cap_rgb = bled_smooth * (1.0 - top_shade[..., None])
-    cap_rgb = cap_rgb * (1.0 - 0.82 * rim_t[..., None]) + rim_rgb[None, None, :] * (0.82 * rim_t[..., None])
+    if out is None:
+        inv_int = (~interior).astype(np.uint8)
+        _, labels = cv2.distanceTransformWithLabels(inv_int, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL)
+        sys_s, sxs_s = np.where(interior)
+        bled = rgb_f.copy()
+        bg = ~interior
+        idx = labels[bg] - 1
+        bled[bg] = rgb_f[sys_s[idx], sxs_s[idx]]
+        bled_smooth = cv2.GaussianBlur(bled, (0, 0), sigmaX=max(1.4, rx * 0.07))
 
-    # Keep 100% of original interior pixels untouched, while softly dissolving the old flat dark cutoff
-    # border at y0 (when top_clipped) and y1 (when bot_clipped) ONLY inside the interior of the new oval!
-    orig_a = a.astype(np.float32) / 255.0
-    scar_w = np.zeros((h, w), dtype=np.float32)
-    band_px = max(3.5, rx * 0.15)
-    if top_clipped:
-        d_top = np.clip(1.0 - np.abs(yy - (y0 + band_px * 0.35)) / band_px, 0.0, 1.0)
-        scar_w = np.maximum(scar_w, d_top)
-    if bot_clipped:
-        d_bot = np.clip(1.0 - np.abs(yy - (y1 - band_px * 0.35)) / band_px, 0.0, 1.0)
-        scar_w = np.maximum(scar_w, d_bot)
-    # Never touch lateral edges (r_e >= 0.84) or center pupil (yy in middle 55%)
-    inner_oval = np.clip((0.86 - r_e) / 0.10, 0.0, 1.0)
-    scar_w = scar_w * inner_oval
-    eff_orig_a = orig_a * (1.0 - 0.85 * scar_w)
+        r_e = np.sqrt(((xx - cx) / max(1.0, rx * 1.01)) ** 2 + ((yy - cy_fit) / max(1.0, ry_fit)) ** 2)
+        aa_px = max(1.5, rx * 0.045)
+        aa_r = aa_px / max(1.0, 0.5 * (rx + ry_fit))
+        oval_alpha = np.clip((1.0 + 0.5 * aa_r - r_e) / max(1e-4, aa_r), 0.0, 1.0)
 
-    cap_a = oval_alpha
-    denom = np.maximum(1e-5, eff_orig_a + cap_a * (1.0 - eff_orig_a))
-    comp_rgb = (rgb_f * eff_orig_a[..., None] + cap_rgb * (cap_a * (1.0 - eff_orig_a))[..., None]) / denom[..., None]
-    comp_a = np.clip(np.maximum(orig_a, cap_a), 0.0, 1.0)
+        rim_t = np.clip((r_e - 0.85) / 0.14, 0.0, 1.0) ** 1.3
+        top_shade = np.clip((y0 + cur_h * 0.18 - yy) / max(1.0, ry_fit * 1.15), 0.0, 1.0) * 0.18
+        cap_rgb = bled_smooth * (1.0 - top_shade[..., None])
+        cap_rgb = cap_rgb * (1.0 - 0.82 * rim_t[..., None]) + rim_rgb[None, None, :] * (0.82 * rim_t[..., None])
 
-    out = np.zeros_like(crop_rgba)
-    out[..., :3] = np.clip(np.round(comp_rgb), 0, 255).astype(np.uint8)
-    out[..., 3] = np.clip(np.round(comp_a * 255.0), 0, 255).astype(np.uint8)
+        orig_a = a.astype(np.float32) / 255.0
+        scar_w = np.zeros((h, w), dtype=np.float32)
+        band_px = max(3.5, rx * 0.15)
+        if top_clipped:
+            d_top = np.clip(1.0 - np.abs(yy - (y0 + band_px * 0.35)) / band_px, 0.0, 1.0)
+            scar_w = np.maximum(scar_w, d_top)
+        if bot_clipped:
+            d_bot = np.clip(1.0 - np.abs(yy - (y1 - band_px * 0.35)) / band_px, 0.0, 1.0)
+            scar_w = np.maximum(scar_w, d_bot)
+        inner_oval = np.clip((0.86 - r_e) / 0.10, 0.0, 1.0)
+        scar_w = scar_w * inner_oval
+        eff_orig_a = orig_a * (1.0 - 0.85 * scar_w)
+
+        cap_a = oval_alpha
+        denom = np.maximum(1e-5, eff_orig_a + cap_a * (1.0 - eff_orig_a))
+        comp_rgb = (rgb_f * eff_orig_a[..., None] + cap_rgb * (cap_a * (1.0 - eff_orig_a))[..., None]) / denom[..., None]
+        comp_a = np.clip(np.maximum(orig_a, cap_a), 0.0, 1.0)
+
+        out = np.zeros_like(crop_rgba)
+        out[..., :3] = np.clip(np.round(comp_rgb), 0, 255).astype(np.uint8)
+        out[..., 3] = np.clip(np.round(comp_a * 255.0), 0, 255).astype(np.uint8)
 
     # Measure new bbox
     nys, nxs = np.where(out[..., 3] > 20)

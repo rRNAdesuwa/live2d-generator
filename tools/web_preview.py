@@ -208,6 +208,16 @@ def start_server(
             if url == '/':
                 self._send_bytes(200, page_path.read_bytes(), 'text/html; charset=utf-8')
                 return
+            if url == '/web_preview.css':
+                css_p = page_path.with_name('web_preview.css')
+                if css_p.is_file():
+                    self._send_bytes(200, css_p.read_bytes(), 'text/css; charset=utf-8')
+                    return
+            if url == '/web_preview.js':
+                js_p = page_path.with_name('web_preview.js')
+                if js_p.is_file():
+                    self._send_bytes(200, js_p.read_bytes(), 'application/javascript; charset=utf-8')
+                    return
             if url == '/core.js':
                 self._send_bytes(200, core_bytes, 'application/javascript; charset=utf-8')
                 return
@@ -249,13 +259,6 @@ def start_server(
                 kurl = (qs.get('url') or [''])[0]
                 ktok = (qs.get('token') or [''])[0]
                 self._send_json(200, check_kaggle_worker(kurl, ktok))
-                return
-            if url == '/api/studio/env':
-                try:
-                    st = save_env_values(payload)
-                    self._send_json(200, {'ok': True, **st})
-                except Exception as exc:
-                    self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
 
             if url == '/api/studio/providers':

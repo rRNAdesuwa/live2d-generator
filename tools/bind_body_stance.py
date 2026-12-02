@@ -279,6 +279,32 @@ class FullBodyStance:
         if not self.standing:
             return points.copy()
         pelvis, placed = self._place_legs(body_x, body_y, body_z)
+        try:
+            import native_fast as _nf
+            if _nf.is_native_available() and 1 <= len(self.legs) <= 2:
+                leg_data = np.array([
+                    [
+                        lg.hip_x, lg.hip_y, lg.knee_x, lg.knee_y, lg.ankle_x, lg.ankle_y,
+                        lg.floor_y, lg.thigh, lg.shin, lg.reach,
+                        pl[0], pl[1], pl[2], pl[3], pl[4], pl[5],
+                    ]
+                    for lg, pl in zip(self.legs, placed)
+                ], dtype=np.float64)
+                pelvis_t = (
+                    pelvis.origin_x, pelvis.origin_y, pelvis.dx, pelvis.dy,
+                    math.cos(pelvis.angle_rad), math.sin(pelvis.angle_rad),
+                )
+                fast = _nf.eval_lower_body_ik_batch(
+                    points, leg_data,
+                    leg_length=self.leg_length, hip_attach_y=self.hip_attach_y,
+                    hip_band=self.HIP_BAND, knee_band=self.KNEE_BAND,
+                    ankle_band=self.ANKLE_BAND, leg_seam=self.LEG_SEAM,
+                    pelvis=pelvis_t,
+                )
+                if fast is not None:
+                    return fast
+        except Exception:
+            pass
         moved = np.empty_like(points)
         for i, (x, y) in enumerate(points):
             moved[i] = self._deform_lower_point(float(x), float(y), pelvis, placed)
@@ -637,15 +663,35 @@ def apply_full_body_stance(
         w2_xspan = max(w2_xmax - w2_xmin, 1e-3)
         w2_yspan = max(w2_ymax - w2_ymin, 1e-3)
         w2_cells = []
+        w2_cx = ux_min + w2_pts[:, 0] * ux_span
+        w2_cy = uy_min + w2_pts[:, 1] * uy_span
         for bz in (-10.0, 0.0, 10.0):
-            moved = np.empty_like(w2_pts)
-            for i, (u, v) in enumerate(w2_pts):
-                # Map Warp2 normalized local coords into canvas pixels on neutral Warp
-                cx = ux_min + float(u) * ux_span
-                cy = uy_min + float(v) * uy_span
-                dx, dy = stance.eval_upper_body_z_delta(cx, cy, bz)
-                moved[i, 0] = float(u) + dx / ux_span
-                moved[i, 1] = float(v) + dy / uy_span
+            fast_z = None
+            if _nf is not None:
+                pelvis_t = None
+                if stance.standing and abs(bz) >= 1e-6:
+                    p_xf = stance.solve_pelvis(stance.pose_for(0.0, 0.0, bz))
+                    pelvis_t = (
+                        p_xf.origin_x, p_xf.origin_y, p_xf.dx, p_xf.dy,
+                        math.cos(p_xf.angle_rad), math.sin(p_xf.angle_rad),
+                    )
+                fast_z = _nf.eval_upper_body_z_batch(
+                    w2_cx, w2_cy, bz,
+                    shoulder_y=stance.torso.shoulder_y, waist_y=stance.torso.waist_y,
+                    waist_band=stance.WAIST_BAND, body_z_degrees=stance.tuning.body_z_degrees,
+                    pelvis=pelvis_t,
+                )
+            if fast_z is not None:
+                dx_arr, dy_arr = fast_z
+                moved = np.column_stack((w2_pts[:, 0] + dx_arr / ux_span, w2_pts[:, 1] + dy_arr / uy_span))
+            else:
+                moved = np.empty_like(w2_pts)
+                for i, (u, v) in enumerate(w2_pts):
+                    cx = ux_min + float(u) * ux_span
+                    cy = uy_min + float(v) * uy_span
+                    dx, dy = stance.eval_upper_body_z_delta(cx, cy, bz)
+                    moved[i, 0] = float(u) + dx / ux_span
+                    moved[i, 1] = float(v) + dy / uy_span
             w2_cells.append({
                 "parameters": {"ParamBodyAngleZ": bz},
                 "template_parameters": w2_tpl,
@@ -672,14 +718,28 @@ def apply_full_body_stance(
         eff_x_min = ux_min + w2_xmin * ux_span
         eff_y_min = uy_min + w2_ymin * uy_span
         w3_cells = []
+        w3_cx = eff_x_min + w3_pts[:, 0] * eff_x_span
+        w3_cy = eff_y_min + w3_pts[:, 1] * eff_y_span
         for br in (0.0, 1.0):
-            moved = np.empty_like(w3_pts)
-            for i, (u, v) in enumerate(w3_pts):
-                cx = eff_x_min + float(u) * eff_x_span
-                cy = eff_y_min + float(v) * eff_y_span
-                dx, dy = stance.eval_breath_delta(cx, cy, br)
-                moved[i, 0] = float(u) + dx / eff_x_span
-                moved[i, 1] = float(v) + dy / eff_y_span
+            fast_br = None
+            if _nf is not None:
+                fast_br = _nf.eval_breath_batch(
+                    w3_cx, w3_cy, br,
+                    center_x=stance.torso.center_x, shoulder_y=stance.torso.shoulder_y,
+                    waist_y=stance.torso.waist_y, half_width=stance.torso.half_width,
+                    breath_lift=stance.tuning.breath_lift, breath_widen=stance.tuning.breath_widen,
+                )
+            if fast_br is not None:
+                dx_arr, dy_arr = fast_br
+                moved = np.column_stack((w3_pts[:, 0] + dx_arr / eff_x_span, w3_pts[:, 1] + dy_arr / eff_y_span))
+            else:
+                moved = np.empty_like(w3_pts)
+                for i, (u, v) in enumerate(w3_pts):
+                    cx = eff_x_min + float(u) * eff_x_span
+                    cy = eff_y_min + float(v) * eff_y_span
+                    dx, dy = stance.eval_breath_delta(cx, cy, br)
+                    moved[i, 0] = float(u) + dx / eff_x_span
+                    moved[i, 1] = float(v) + dy / eff_y_span
             w3_cells.append({
                 "parameters": {"ParamBreath": br},
                 "template_parameters": w3_tpl,
