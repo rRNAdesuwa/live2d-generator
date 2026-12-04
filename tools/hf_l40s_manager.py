@@ -119,12 +119,20 @@ def ensure_space_hardware(
                 f"[HF-ZeroGPU] 当前剩余额度: {q['current_minutes']}/{q['base_minutes']} 分钟 "
                 f"(已超额 {q['overquota_used_minutes']} 分钟, 重置时间 {q.get('resets_at')})"
             )
-
-    if log_fn:
-        log_fn(f"[HF-GPU] 正在将 {space_id} 切换为 {target_hw} (sleep_time={sleep_time}s)...")
-    api.request_space_hardware(space_id, hardware=target_hw, sleep_time=sleep_time)
-    if rt.stage in ("PAUSED", "SLEEPING", "STOPPED", "RUNTIME_ERROR"):
-        api.restart_space(space_id)
+        if rt.requested_hardware != target_hw or rt.hardware not in (None, target_hw):
+            if log_fn:
+                log_fn(f"[HF-GPU] 正在将 {space_id} 切换为 {target_hw}...")
+            api.request_space_hardware(space_id, hardware=target_hw)
+        elif log_fn:
+            log_fn(f"[HF-GPU] {space_id} 已配置为 {target_hw} (stage={rt.stage})，直接唤醒...")
+        if rt.stage in ("PAUSED", "SLEEPING", "STOPPED", "RUNTIME_ERROR"):
+            api.restart_space(space_id)
+    else:
+        if log_fn:
+            log_fn(f"[HF-GPU] 正在将 {space_id} 切换为 {target_hw} (sleep_time={sleep_time}s)...")
+        api.request_space_hardware(space_id, hardware=target_hw, sleep_time=sleep_time)
+        if rt.stage in ("PAUSED", "SLEEPING", "STOPPED", "RUNTIME_ERROR"):
+            api.restart_space(space_id)
 
     t0 = time.time()
     sched_retries = 0

@@ -6,18 +6,23 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const studioState = {
   genMode: 'default',
   uploadedPath: null,
+  uploadedName: null,
   providersConfig: null,
   activeProject: null,
   activeJobId: null,
   chatHistory: [],
   previewInitialized: false,
   previewLoaded: false,
+  batchStaged: [],
+  batchPollTimer: null,
 };
 
 function switchView(name) {
   $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-  if (name === 'preview') {
+  if (name === 'batch') {
+    if (typeof refreshBatchStatus === 'function') refreshBatchStatus();
+  } else if (name === 'preview') {
     if (!studioState.previewInitialized) {
       initPreview().catch(err => {
         $('#statusText').textContent = '预览加载失败: ' + err.message;
@@ -32,16 +37,72 @@ $$('.nav-btn').forEach(b => b.onclick = () => switchView(b.dataset.view));
 $('#btnJumpPreview').onclick = () => switchView('preview');
 
 /* ==================== STUDIO UI LOGIC ==================== */
+function showCreateError(msg) {
+  const el = $('#createErrorBanner');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+  } else {
+    el.style.display = 'block';
+    el.textContent = '❌ ' + msg;
+  }
+}
+
 function updateModeUI() {
   const mode = studioState.genMode;
+  const isDirect = mode === 'direct';
   $$('.mode-card').forEach(c => c.classList.toggle('active', c.dataset.genMode === mode));
   const isCustom = mode !== 'default' || ($('#providerSelect').value && $('#providerSelect').value !== 'qwen-default');
   const badge = $('#gateModeBadge');
   badge.className = 'badge ' + (isCustom ? 'warn' : 'ok');
-  badge.textContent = isCustom ? '自定义模式 · 出图后拦截待确认' : '小白默认 · 单图直通';
+  badge.textContent = isDirect
+    ? '直导模式 · 导入后确认拆层'
+    : (isCustom ? '自定义模式 · 出图后拦截待确认' : '小白默认 · 单图直通');
+
+  // Card 2: hide generation model presets & JSON editor in direct mode, keep ONLY compute GPU selector
+  if ($('#card2Title')) {
+    $('#card2Title').textContent = isDirect ? '2. 推理用卡配置（拆层 / Ultra-4K）' : '2. 生图模型配置（本机 / HF 任意模型）';
+  }
+  if ($('#btnToggleProviderJson')) $('#btnToggleProviderJson').style.display = isDirect ? 'none' : 'inline-flex';
+  if ($('#providerModelSection')) $('#providerModelSection').style.display = isDirect ? 'none' : 'block';
+  if ($('#computeBackendWrap')) {
+    $('#computeBackendWrap').style.marginTop = isDirect ? '0' : '8px';
+    $('#computeBackendWrap').style.paddingTop = isDirect ? '0' : '8px';
+    $('#computeBackendWrap').style.borderTop = isDirect ? 'none' : '1px solid var(--border)';
+  }
+
+  // Card 3: adapt upload hint, prompt wrap, canvas selector & primary action button copy
+  if ($('#card3Title')) {
+    $('#card3Title').textContent = isDirect ? '3. 导入正面立绘（不调用生图）' : '3. 输入素材与角色设定';
+  }
   $('#refUploadWrap').style.display = mode === 'text2img' ? 'none' : 'block';
-  $('#promptWrap').style.display = mode === 'direct' ? 'none' : 'block';
+  $('#promptWrap').style.display = isDirect ? 'none' : 'block';
+  if ($('#canvasRowWrap')) $('#canvasRowWrap').style.display = isDirect ? 'none' : 'flex';
+  if (studioState.uploadedName) {
+    $('#dropzoneHint').textContent = (isDirect ? '已选择正面立绘：' : '已选择参考图：') + studioState.uploadedName;
+  } else {
+    $('#dropzoneHint').textContent = isDirect
+      ? '点击或拖拽上传正面立绘（PNG / JPG / WEBP，直接导入不生图）'
+      : '点击或拖拽上传角色参考图（PNG / JPG / WEBP）';
+  }
+  $('#btnStartGen').textContent = isDirect ? '📥 导入立绘并准备拆层' : '🚀 开始生图';
+  $('#btnCreateOnly').title = isDirect
+    ? '仅初始化直导项目目录，暂不执行立绘导入'
+    : '仅初始化项目目录与参考图，不立即触发算力生图';
   if (mode === 'text2img' && !$('#selCanvas').value) $('#selCanvas').value = '960x1664';
+
+  // Keep blank draft panel consistent when no existing project is open
+  if (!studioState.activeProject) {
+    if ($('#compareGrid')) $('#compareGrid').classList.toggle('single-col', isDirect);
+    if ($('#refImgBox')) $('#refImgBox').style.display = isDirect ? 'none' : 'flex';
+    if ($('#genBoxLabel')) $('#genBoxLabel').textContent = isDirect ? '待导入正面立绘 (Direct)' : '生成正面立绘 (Generated)';
+    if (!studioState.uploadedPath) {
+      $('#genBoxBody').innerHTML = isDirect
+        ? '<div class="empty-hint">上传已有正面全身立绘后点击左侧「📥 导入立绘并准备拆层」</div>'
+        : '<div class="empty-hint">点击左侧「🚀 开始生图」或选择已有项目查看生成图</div>';
+    }
+  }
 }
 $$('.mode-card').forEach(card => {
   card.onclick = () => {
@@ -106,22 +167,31 @@ dropzone.ondrop = e => { e.preventDefault(); dropzone.classList.remove('drag'); 
 fileInput.onchange = () => { if (fileInput.files[0]) uploadFile(fileInput.files[0]); };
 
 async function uploadFile(file) {
+  showCreateError('');
   const reader = new FileReader();
   reader.onload = async () => {
     const dataUrl = reader.result;
     $('#uploadPreview').src = dataUrl;
     $('#uploadPreview').style.display = 'block';
-    $('#dropzoneHint').textContent = `已选择：${file.name}`;
+    studioState.uploadedName = file.name;
+    const isDirect = studioState.genMode === 'direct';
+    $('#dropzoneHint').textContent = (isDirect ? '已选择正面立绘：' : '已选择参考图：') + file.name;
     const res = await fetch('/api/studio/upload', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename: file.name, data_url: dataUrl }),
     }).then(r => r.json());
     if (res.ok) {
       studioState.uploadedPath = res.path;
-      $('#refBoxBody').innerHTML = `<img src="${dataUrl}" alt="参考图">`;
-      $('#refMeta').textContent = file.name;
-      appendStudioLog(`已上传参考图: ${file.name} (${Math.round(res.bytes / 1024)} KB)`);
+      if (isDirect && !studioState.activeProject) {
+        $('#genBoxBody').innerHTML = `<img src="${dataUrl}" alt="待导入正面立绘" draggable="false">`;
+        $('#genMeta').textContent = file.name;
+      } else {
+        $('#refBoxBody').innerHTML = `<img src="${dataUrl}" alt="参考图" draggable="false">`;
+        $('#refMeta').textContent = file.name;
+      }
+      appendStudioLog(`已上传${isDirect ? '正面立绘' : '参考图'}: ${file.name} (${Math.round(res.bytes / 1024)} KB)`);
     } else {
+      showCreateError('上传失败: ' + res.error);
       appendStudioLog('上传失败: ' + res.error);
     }
   };
@@ -175,9 +245,8 @@ async function refreshProjects(selectName = null) {
   if (hasTarget) {
     sel.value = selectName;
     await loadProjectStatus(selectName);
-  } else if (!studioState.activeProject && res.projects?.length) {
-    sel.value = res.projects[0].project;
-    await loadProjectStatus(res.projects[0].project);
+  } else if (studioState.activeProject && (res.projects || []).some(p => p.project === studioState.activeProject)) {
+    sel.value = studioState.activeProject;
   }
 }
 $('#btnRefreshProjects').onclick = () => refreshProjects(studioState.activeProject);
@@ -279,15 +348,18 @@ $('#btnToggleCompare').onclick = () => {
 };
 
 function renderAttemptImage(att) {
+  const isDirectProj = studioState.lastProjectStatus?.gen_mode === 'direct';
   if (!att) {
     studioState.selectedAttempt = null;
-    $('#genBoxBody').innerHTML = '<div class="empty-hint">尚未生成立绘</div>';
+    $('#genBoxBody').innerHTML = isDirectProj
+      ? '<div class="empty-hint">尚未导入正面立绘</div>'
+      : '<div class="empty-hint">尚未生成立绘</div>';
     $('#genBoxBody').dataset.rel = '';
     genPanZoom.reset();
     $('#genMeta').textContent = '—';
     $('#btnApproveAndSplit').textContent = '✅ 满意，放行并自动完成拆层与绑定';
     $('#btnApproveOnly').textContent = '仅放行暂不运行';
-    $('#btnReviseGen').textContent = '✏️ 继续修图 (生成下一版)';
+    $('#btnReviseGen').textContent = '✏️ 图像编辑';
     return;
   }
   const m = /^a(\d+)$/i.exec(att.dir || '');
@@ -298,16 +370,23 @@ function renderAttemptImage(att) {
     $('#genBoxBody').innerHTML = `<img src="/ws/${att.image_rel}?v=${encodeURIComponent(att.sha256 || att.dir)}" alt="${att.dir}" draggable="false">`;
     genPanZoom.apply();
   }
-  $('#genBoxLabel').textContent = `生成正面立绘 (${att.dir} · 已选中)`;
-  $('#genMeta').textContent = `${att.backend || ''} · ${att.canvas ? att.canvas.join('×') : ''}`;
+  $('#genBoxLabel').textContent = isDirectProj
+    ? `已导入正面立绘 (${att.dir})`
+    : `生成正面立绘 (${att.dir} · 已选中)`;
+  $('#genMeta').textContent = `${att.backend || (isDirectProj ? 'direct' : '')}${att.canvas ? ' · ' + att.canvas.join('×') : ''}`.replace(/^ · /, '');
   $$('.attempt-thumb').forEach(el => el.classList.toggle('active', el.dataset.dir === att.dir));
-  $('#btnApproveAndSplit').textContent = `✅ 满意，放行 ${att.dir} 并自动拆层与绑定`;
+  $('#btnApproveAndSplit').textContent = isDirectProj
+    ? `✅ 确认立绘，放行 ${att.dir} 并开始拆层与绑定`
+    : `✅ 满意，放行 ${att.dir} 并自动拆层与绑定`;
   $('#btnApproveOnly').textContent = `仅放行 ${att.dir}`;
   $('#btnReviseGen').textContent = `✏️ 图像编辑 ${att.dir}`;
-  $('#gateTitle').textContent = `🎯 当前选中版本：${att.dir}（点击下方缩略图可自由切换历史版本；修图将直接在此版上做局部图像编辑，不从头重画）`;
+  $('#gateTitle').textContent = isDirectProj
+    ? `📥 已导入正面立绘 (${att.dir})：确认画面完整无误后点击右侧放行开始拆层与绑定`
+    : `🎯 当前选中版本：${att.dir}（点击下方缩略图可自由切换历史版本；点击「✏️ 图像编辑」将直接在此版上做局部修改，不从头重画）`;
 }
 
 async function loadProjectStatus(project) {
+  showCreateError('');
   const isSameProject = studioState.activeProject === project;
   const prevSelected = isSameProject ? studioState.selectedAttempt : null;
   const st = await fetch('/api/studio/project?name=' + encodeURIComponent(project)).then(r => r.json());
@@ -321,6 +400,7 @@ async function loadProjectStatus(project) {
   studioState.lastProjectStatus = st;
   try { localStorage.setItem('live2d_active_project', project); } catch (e) {}
   $('#curProjTitle').textContent = project;
+  const isDirectProj = st.gen_mode === 'direct';
   const badges = [
     `<span class="badge accent">${st.gen_mode}</span>`,
     `<span class="badge">${st.provider}</span>`,
@@ -331,14 +411,19 @@ async function loadProjectStatus(project) {
   $('#curProjBadges').innerHTML = badges;
   renderTokenHud(st.token_usage);
 
-  if (st.reference_rel) {
+  // In direct mode, avoid showing two identical copies of the same image side-by-side!
+  if ($('#compareGrid')) $('#compareGrid').classList.toggle('single-col', isDirectProj);
+  if ($('#refImgBox')) $('#refImgBox').style.display = isDirectProj ? 'none' : 'flex';
+  if ($('#gateReviseRow')) $('#gateReviseRow').style.display = isDirectProj ? 'none' : 'grid';
+
+  if (!isDirectProj && st.reference_rel) {
     if ($('#refBoxBody').dataset.rel !== st.reference_rel) {
       $('#refBoxBody').dataset.rel = st.reference_rel;
       $('#refBoxBody').innerHTML = `<img src="/ws/${st.reference_rel}" alt="参考图" draggable="false">`;
       refPanZoom.reset();
     }
     $('#refMeta').textContent = st.canvas ? st.canvas.join('×') : '';
-  } else {
+  } else if (!isDirectProj) {
     $('#refBoxBody').dataset.rel = '';
     $('#refBoxBody').innerHTML = '<div class="empty-hint">本模式无参考图（自行设计 text2img）</div>';
     refPanZoom.reset();
@@ -347,6 +432,9 @@ async function loadProjectStatus(project) {
 
   const strip = $('#attemptStrip');
   const stripSig = (st.attempts || []).map(a => `${a.dir}:${a.sha256 || ''}`).join(',');
+  if ($('#attemptStripWrap')) {
+    $('#attemptStripWrap').style.display = (isDirectProj && (st.attempts || []).length <= 1) ? 'none' : 'block';
+  }
   if (st.attempts && st.attempts.length) {
     if (strip.dataset.sig !== stripSig) {
       strip.dataset.sig = stripSig;
@@ -414,13 +502,37 @@ function updateResumeButton(st, isRunning) {
   const btn = $('#btnResumeJob');
   if (!btn) return;
   const ckpt = st?.checkpoints || null;
-  if (isRunning || !ckpt || !ckpt.exists || !ckpt.can_resume) {
+  // Hide redundant resume button when the approval gate banner is already showing primary approval actions!
+  if (isRunning || !ckpt || !ckpt.exists || !ckpt.can_resume || st?.waiting_user_approval || ckpt.next_stage === 'user_review') {
     btn.style.display = 'none';
     return;
   }
   btn.style.display = 'inline-flex';
   btn.textContent = `▶ 从断点继续 (${ckpt.next_stage_label || '下一步'})`;
   btn.title = `自动跳过已完成步骤，直接从「${ckpt.next_stage_label}」继续执行`;
+}
+
+function computePipeBadge(steps, status) {
+  const doneCnt = steps.filter(x => x.status === 'done').length;
+  const curIdx = steps.findIndex(x => x.status === 'running');
+  const allStepsDone = steps.length > 0 && steps.every(x => x.status === 'done');
+  const waitingReview = steps.some(x => (x.id === 'user_review' || x.key === 'user_review') && x.status === 'pending');
+  if (status === 'running') {
+    return { cls: 'badge accent', text: `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${steps.length})`, allStepsDone, waitingReview };
+  }
+  if (status === 'completed') {
+    if (allStepsDone) {
+      return { cls: 'badge ok', text: `全部完成 (${doneCnt}/${steps.length})`, allStepsDone, waitingReview };
+    }
+    if (waitingReview) {
+      return { cls: 'badge warn', text: `⏸ 待确认放行 (${doneCnt}/${steps.length})`, allStepsDone, waitingReview };
+    }
+    return { cls: 'badge accent', text: `进度 (${doneCnt}/${steps.length})`, allStepsDone, waitingReview };
+  }
+  if (status === 'stopped') return { cls: 'badge warn', text: '已暂停', allStepsDone, waitingReview };
+  if (status === 'failed') return { cls: 'badge danger', text: '执行失败', allStepsDone, waitingReview };
+  if (waitingReview && doneCnt > 0) return { cls: 'badge warn', text: `⏸ 待确认放行 (${doneCnt}/${steps.length})`, allStepsDone, waitingReview };
+  return { cls: 'badge accent', text: `进度 (${doneCnt}/${steps.length})`, allStepsDone, waitingReview };
 }
 
 function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
@@ -433,12 +545,9 @@ function renderPipeSteps(steps, status, stepDetail, elapsedSec) {
   if (stepDetail) {
     $('#pipeDetailBanner').textContent = (status === 'running' ? '⏳ ' : (status === 'completed' ? '' : (status === 'failed' ? '❌ ' : ''))) + stepDetail;
   }
-  const doneCnt = steps.filter(x => x.status === 'done').length;
-  const curIdx = steps.findIndex(x => x.status === 'running');
-  $('#pipePhaseBadge').className = 'badge ' + (status === 'completed' ? 'ok' : (status === 'failed' || status === 'stopped' ? 'warn' : (status === 'running' ? 'accent' : 'ok')));
-  $('#pipePhaseBadge').textContent = status === 'running'
-    ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${steps.length})`
-    : (status === 'completed' ? `全部完成 (${steps.length}/${steps.length})` : (status === 'stopped' ? '已暂停' : (status === 'failed' ? '执行失败' : `进度 (${doneCnt}/${steps.length})`)));
+  const pb = computePipeBadge(steps, status);
+  $('#pipePhaseBadge').className = pb.cls;
+  $('#pipePhaseBadge').textContent = pb.text;
   $('#btnStopJob').style.display = status === 'running' ? 'inline-flex' : 'none';
   updateResumeButton(studioState.lastProjectStatus, status === 'running');
   if (window.DinoRunner) window.DinoRunner.setJobRunning(status === 'running', status);
@@ -455,31 +564,30 @@ async function syncProjectPipeState(project, st) {
     studioState._diskSyncTimer = null;
   }
   const ckpt = st?.checkpoints || {};
-  try {
-    const r = await fetch(`/ws/${encodeURIComponent(project)}/processed/config/job_state.json?t=${Date.now()}`);
-    if (r.ok) {
-      const js = await r.json();
-      if (js && Array.isArray(js.steps) && js.steps.length) {
-        // If job_state.json says 'running' on disk, but server reported no active_job (e.g. after server restart), mark as paused/resumable!
-        const effectiveStatus = (js.status === 'running' && !st?.active_job) ? 'stopped' : (js.status || 'idle');
-        const effectiveDetail = (js.status === 'running' && !st?.active_job && ckpt.can_resume)
-          ? `⏸ 检测到中断断点（下一步：${ckpt.next_stage_label}），点击右上角「▶ 从断点继续」将自动跳过已完成步骤并继续执行。`
-          : (js.step_detail || '');
-        const stepsFixed = js.steps.map(s => (effectiveStatus !== 'running' && s.status === 'running') ? { ...s, status: 'pending' } : s);
-        const elapsed = js.started_ts ? ((js.updated_ts || Date.now() / 1000) - js.started_ts) : null;
-        renderPipeSteps(stepsFixed, effectiveStatus, effectiveDetail, elapsed);
-        if (js.logs && js.logs.length) {
-          $('#studioLog').textContent = js.logs.join('\n');
-          $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
-        }
-        $('#jobStatusBadge').className = 'badge ' + (effectiveStatus === 'completed' ? 'ok' : (effectiveStatus === 'failed' || effectiveStatus === 'stopped' ? 'warn' : 'accent'));
-        $('#jobStatusBadge').textContent = effectiveStatus === 'completed' ? '已完成' : (effectiveStatus === 'stopped' ? '已暂停 · 可续跑' : (effectiveStatus === 'failed' ? '失败 · 可续跑' : '运行中'));
-        const jsInSplit = ['split', 'qa', 'psd', 'rig', 'verify'].includes(js.phase || '') || js.kind === 'autopipe';
-        if (jsInSplit && effectiveStatus !== 'stopped') setCompareStageHidden(true);
-        return;
-      }
+  const isDirectProj = st?.gen_mode === 'direct';
+  // Read job_state directly from /api/studio/project response (no speculative /ws/.../job_state.json 404 fetch!)
+  const js = st?.job_state || null;
+  if (js && Array.isArray(js.steps) && js.steps.length) {
+    const effectiveStatus = (js.status === 'running' && !st?.active_job) ? 'stopped' : (js.status || 'idle');
+    const effectiveDetail = (js.status === 'running' && !st?.active_job && ckpt.can_resume)
+      ? `⏸ 检测到中断断点（下一步：${ckpt.next_stage_label}），点击右上角「▶ 从断点继续」将自动跳过已完成步骤并继续执行。`
+      : (js.step_detail || '');
+    const stepsFixed = js.steps.map(s => (effectiveStatus !== 'running' && s.status === 'running') ? { ...s, status: 'pending' } : s);
+    const elapsed = js.started_ts ? ((js.updated_ts || Date.now() / 1000) - js.started_ts) : null;
+    renderPipeSteps(stepsFixed, effectiveStatus, effectiveDetail, elapsed);
+    if (js.logs && js.logs.length) {
+      $('#studioLog').textContent = js.logs.join('\n');
+      $('#studioLog').scrollTop = $('#studioLog').scrollHeight;
     }
-  } catch (e) {}
+    const pb = computePipeBadge(stepsFixed, effectiveStatus);
+    $('#jobStatusBadge').className = 'badge ' + (pb.allStepsDone && effectiveStatus === 'completed' ? 'ok' : (pb.waitingReview || effectiveStatus === 'failed' || effectiveStatus === 'stopped' ? 'warn' : 'accent'));
+    $('#jobStatusBadge').textContent = (effectiveStatus === 'completed' && pb.allStepsDone)
+      ? '已完成'
+      : (pb.waitingReview ? '待用户确认放行' : (effectiveStatus === 'stopped' ? '已暂停 · 可续跑' : (effectiveStatus === 'failed' ? '失败 · 可续跑' : '运行中')));
+    const jsInSplit = ['split', 'qa', 'psd', 'rig', 'verify'].includes(js.phase || '') || js.kind === 'autopipe';
+    if (jsInSplit && effectiveStatus !== 'stopped') setCompareStageHidden(true);
+    return;
+  }
 
   // Fallback: build accurate 8-step status directly from server-verified disk checkpoints
   const hasGen = Boolean(ckpt.has_gen || (st.attempts && st.attempts.length));
@@ -491,8 +599,8 @@ async function syncProjectPipeState(project, st) {
   const hasApproved = Boolean(ckpt.user_approved || hasSplit);
 
   const steps = [
-    { key: 'prompt', label: '1. 准备生图提示词', status: 'done' },
-    { key: 'generate', label: '2. 生成正面立绘', status: hasGen ? 'done' : 'pending' },
+    { key: 'prompt', label: isDirectProj ? '1. 检查导入立绘' : '1. 准备生图提示词', status: 'done' },
+    { key: 'generate', label: isDirectProj ? '2. 导入正面立绘' : '2. 生成正面立绘', status: hasGen ? 'done' : 'pending' },
     { key: 'user_review', label: '3. 用户确认立绘', status: hasApproved ? 'done' : 'pending' },
     { key: 'split', label: '4. SeeThrough拆层', status: hasSplit ? 'done' : 'pending' },
     { key: 'qa', label: '5. Ultra-4K 升清修补', status: hasQa ? 'done' : 'pending' },
@@ -509,13 +617,17 @@ async function syncProjectPipeState(project, st) {
   else if (hasQa) detail = '⏸ 检测到断点：已完成 Ultra-4K 3840 升清，点击「▶ 从断点继续」将继续封装 PSD 与绑定。';
   else if (hasSplit) detail = '⏸ 检测到断点：已完成 SeeThrough 拆层，点击「▶ 从断点继续」将跳过拆层直接进入质检与 Ultra-4K 升清。';
   else if (hasApproved) detail = '✅ 立绘已确认放行！点击「▶ 从断点继续」即可启动后台自动拆层与绑定。';
-  else if (hasGen) detail = '✅ 正面立绘已生成（等待人工确认）：满意请点上方「✅ 满意，放行并自动完成拆层与绑定」或「▶ 从断点继续」。';
-  else detail = '📁 项目已创建，点击「▶ 从断点继续」或左侧「🚀 开始生图」即可开始。';
+  else if (hasGen) detail = isDirectProj
+    ? '✅ 正面立绘已导入（等待确认）：请检查下方立绘，无误后点击上方「✅ 确认立绘，放行并开始拆层与绑定」。'
+    : '✅ 正面立绘已生成（等待确认）：满意请点上方「✅ 满意，放行并自动完成拆层与绑定」，如需调整请填写意见后点「✏️ 图像编辑」。';
+  else detail = isDirectProj
+    ? '📁 直导项目已创建，点击左侧「📥 导入立绘并准备拆层」即可导入。'
+    : '📁 项目已创建，点击「▶ 从断点继续」或左侧「🚀 开始生图」即可开始。';
 
   renderPipeSteps(steps, status, detail, null);
-  $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : '已同步磁盘断点';
-  $('#jobStatusBadge').className = 'badge ' + (allDone ? 'ok' : 'accent');
-  $('#jobStatusBadge').textContent = allDone ? '已完成' : '可从断点继续';
+  $('#pipeElapsedBadge').textContent = allDone ? '全部完成' : (hasGen && !hasApproved ? '等待放行' : '已同步磁盘断点');
+  $('#jobStatusBadge').className = 'badge ' + (allDone ? 'ok' : (hasGen && !hasApproved ? 'warn' : 'accent'));
+  $('#jobStatusBadge').textContent = allDone ? '已完成' : (hasGen && !hasApproved ? '待用户确认放行' : '可从断点继续');
 }
 
 async function pollJob(jobId, project) {
@@ -562,12 +674,9 @@ async function pollJob(jobId, project) {
     }
     if (j.steps && j.steps.length) {
       $('#autoPipeBar').style.display = 'block';
-      const doneCnt = j.steps.filter(s => s.status === 'done').length;
-      const curIdx = j.steps.findIndex(s => s.status === 'running');
-      $('#pipePhaseBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : (j.status === 'failed' || j.status === 'stopped' ? 'warn' : 'accent'));
-      $('#pipePhaseBadge').textContent = j.status === 'running'
-        ? `进行中 (${curIdx >= 0 ? (curIdx + 1) : doneCnt}/${j.steps.length})`
-        : (j.status === 'completed' ? `全部完成 (${j.steps.length}/${j.steps.length})` : (j.status === 'stopped' ? '已暂停' : '执行失败'));
+      const pb = computePipeBadge(j.steps, j.status);
+      $('#pipePhaseBadge').className = pb.cls;
+      $('#pipePhaseBadge').textContent = pb.text;
       $('#pipeStepsRow').innerHTML = j.steps.map(s => {
         const cls = s.status === 'done' ? 'ok' : (s.status === 'running' ? 'accent' : (s.status === 'failed' ? 'warn' : ''));
         const icon = s.status === 'done' ? '✅' : (s.status === 'running' ? '⏳' : (s.status === 'failed' ? '❌' : '○'));
@@ -592,8 +701,11 @@ async function pollJob(jobId, project) {
       studioState.activeJobProject = null;
       $('#btnStopJob').style.display = 'none';
       if (window.DinoRunner) window.DinoRunner.setJobRunning(false, j.status);
-      $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' ? 'ok' : 'warn');
-      $('#jobStatusBadge').textContent = j.status === 'completed' ? '已完成' : (j.status === 'stopped' ? '已暂停' : '失败');
+      const pb = computePipeBadge(j.steps || [], j.status);
+      $('#jobStatusBadge').className = 'badge ' + (j.status === 'completed' && pb.allStepsDone ? 'ok' : 'warn');
+      $('#jobStatusBadge').textContent = (j.status === 'completed' && pb.allStepsDone)
+        ? '已完成'
+        : (pb.waitingReview ? '待用户确认放行' : (j.status === 'stopped' ? '已暂停' : '失败'));
       await refreshProjects(project);
       await loadModelList();
       break;
@@ -1241,22 +1353,28 @@ $('#btnStopJob').onclick = async () => {
 
 function enterNewProjectDraft() {
   if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
+  showCreateError('');
   studioState.activeProject = null;
+  studioState.lastProjectStatus = null;
   studioState.selectedAttempt = null;
   studioState.uploadedPath = null;
+  studioState.uploadedName = null;
   studioState.userExpandedCompare = false;
+  const isDirect = studioState.genMode === 'direct';
   $('#existingProjectSelect').value = '';
   $('#inpProject').value = '';
   $('#inpDesignPrompt').value = '';
   $('#uploadPreview').src = '';
   $('#uploadPreview').style.display = 'none';
-  $('#dropzoneHint').textContent = '点击或拖拽上传角色参考图（PNG / JPG / WEBP）';
   $('#curProjTitle').textContent = '✨ 新建项目（未创建）';
   $('#curProjBadges').innerHTML = '<span class="badge accent">草稿模式 · 不会自动开始生图</span>';
   renderTokenHud(null);
   setCompareStageHidden(false);
+  if ($('#compareGrid')) $('#compareGrid').classList.toggle('single-col', isDirect);
+  if ($('#refImgBox')) $('#refImgBox').style.display = isDirect ? 'none' : 'flex';
+  if ($('#attemptStripWrap')) $('#attemptStripWrap').style.display = 'block';
   $('#refBoxBody').dataset.rel = '';
-  $('#refBoxBody').innerHTML = '<div class="empty-hint">上传参考图后在此预览（点击「📁 仅创建项目」可先建项不生图，或直接点「🚀 开始生图」）</div>';
+  $('#refBoxBody').innerHTML = '<div class="empty-hint">上传参考图后在此预览（点击「📁 仅创建项目」可先建项不生图，或直接点右侧主按钮启动）</div>';
   $('#refMeta').textContent = '—';
   refPanZoom.reset();
   $('#attemptStrip').dataset.sig = '';
@@ -1268,31 +1386,34 @@ function enterNewProjectDraft() {
   $('#btnResumeJob').style.display = 'none';
   $('#jobStatusBadge').className = 'badge';
   $('#jobStatusBadge').textContent = '空闲';
-  $('#studioLog').textContent = '已进入新建项目模式：填写项目名并上传参考图后，可点「📁 仅创建项目」先建项，或直接点「🚀 开始生图」。';
-  $('#inpProject').focus();
+  $('#studioLog').textContent = isDirect
+    ? '已进入新建项目模式（直导）：填写项目名并上传正面全身立绘后，点击「📥 导入立绘并准备拆层」。如需查看旧项目请在左下角「已有项目切换」中选择。'
+    : '已进入新建项目模式：填写项目名并上传参考图后，可点「📁 仅创建项目」先建项，或直接点「🚀 开始生图」。如需查看旧项目请在左下角「已有项目切换」中选择。';
+  updateModeUI();
 }
 
 $('#btnNewBlankProject').onclick = enterNewProjectDraft;
 $('#btnNewProjQuick').onclick = enterNewProjectDraft;
 
 function buildCreatePayload() {
+  const isDirect = studioState.genMode === 'direct';
   return {
     project: $('#inpProject').value.trim(),
     gen_mode: studioState.genMode,
-    provider: $('#providerSelect').value,
+    provider: isDirect ? 'direct' : $('#providerSelect').value,
     input_path: studioState.uploadedPath,
-    design_prompt: $('#inpDesignPrompt').value.trim(),
-    canvas: $('#selCanvas').value,
+    design_prompt: isDirect ? '' : $('#inpDesignPrompt').value.trim(),
+    canvas: isDirect ? '' : $('#selCanvas').value,
     compute_backend: $('#selComputeBackend').value,
   };
 }
 
 $('#btnCreateOnly').onclick = async () => {
+  showCreateError('');
   const payload = buildCreatePayload();
-  $('#autoPipeBar').style.display = 'block';
-  $('#pipePhaseBadge').className = 'badge accent';
-  $('#pipePhaseBadge').textContent = '创建中';
-  $('#pipeDetailBanner').textContent = '⏳ 正在初始化项目目录与参考图（不启动生图）…';
+  const isDirect = payload.gen_mode === 'direct';
+  const btn = $('#btnCreateOnly');
+  btn.disabled = true;
   $('#studioLog').textContent = '正在创建项目…';
   try {
     const res = await fetch('/api/studio/create', {
@@ -1300,9 +1421,8 @@ $('#btnCreateOnly').onclick = async () => {
       body: JSON.stringify(payload),
     }).then(r => r.json());
     if (!res.ok) {
-      $('#pipePhaseBadge').className = 'badge warn';
-      $('#pipePhaseBadge').textContent = '创建失败';
-      $('#pipeDetailBanner').textContent = '❌ 创建项目失败：' + res.error;
+      // Show creation error strictly inside Card 3 form banner; never stack onto an old project's pipeline progress!
+      showCreateError('创建项目失败：' + res.error);
       appendStudioLog('创建项目失败: ' + res.error);
       return;
     }
@@ -1311,69 +1431,91 @@ $('#btnCreateOnly').onclick = async () => {
     }
     $('#inpProject').value = res.project;
     studioState.uploadedPath = null;
+    studioState.uploadedName = null;
     await refreshProjects(res.project);
     $('#autoPipeBar').style.display = 'block';
     $('#pipePhaseBadge').className = 'badge ok';
     $('#pipePhaseBadge').textContent = '已创建';
     $('#pipeElapsedBadge').textContent = '就绪';
-    $('#pipeDetailBanner').textContent = `✅ 项目「${res.project}」已创建完成（尚未调用 GPU 生图）。确认参考图与用卡设置无误后，点击左侧「🚀 开始生图」即可开始。`;
-    appendStudioLog(`✅ 已创建项目 ${res.project}（未开始生图）。点击「🚀 开始生图」可随时启动。`);
+    $('#pipeDetailBanner').textContent = isDirect
+      ? `✅ 直导项目「${res.project}」已创建完成。点击左侧「📥 导入立绘并准备拆层」即可导入立绘。`
+      : `✅ 项目「${res.project}」已创建完成（尚未调用 GPU 生图）。确认参考图与用卡设置无误后，点击左侧「🚀 开始生图」即可开始。`;
+    appendStudioLog(`✅ 已创建项目 ${res.project}。`);
   } catch (err) {
-    $('#pipeDetailBanner').textContent = '❌ 创建请求失败：' + err.message;
+    showCreateError('创建请求失败：' + err.message);
     appendStudioLog('创建请求异常: ' + err.message);
+  } finally {
+    btn.disabled = false;
   }
 };
 
 $('#btnStartGen').onclick = async () => {
-  // If user is currently viewing an already-created project that has no new upload & matches inpProject,
-  // start generation directly on that existing project instead of duplicating it!
+  showCreateError('');
   const typedName = $('#inpProject').value.trim();
   const canRunExisting = Boolean(
     studioState.activeProject
     && !studioState.uploadedPath
     && (!typedName || typedName === studioState.activeProject)
   );
-  $('#autoPipeBar').style.display = 'block';
-  if (canRunExisting) {
-    $('#pipeDetailBanner').textContent = `⏳ 正在为项目「${studioState.activeProject}」提交生图任务…`;
-    $('#studioLog').textContent = `正在为已有项目 ${studioState.activeProject} 启动生图任务…`;
-    const res = await fetch('/api/studio/generate', {
+  const btn = $('#btnStartGen');
+  btn.disabled = true;
+  try {
+    if (canRunExisting) {
+      const isDirectProj = studioState.lastProjectStatus?.gen_mode === 'direct';
+      $('#autoPipeBar').style.display = 'block';
+      $('#pipeDetailBanner').textContent = isDirectProj
+        ? `⏳ 正在为项目「${studioState.activeProject}」导入正面立绘…`
+        : `⏳ 正在为项目「${studioState.activeProject}」提交生图任务…`;
+      $('#studioLog').textContent = `正在为已有项目 ${studioState.activeProject} 启动任务…`;
+      const res = await fetch('/api/studio/generate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project: studioState.activeProject,
+          design_prompt: isDirectProj ? '' : $('#inpDesignPrompt').value.trim(),
+          compute_backend: $('#selComputeBackend').value,
+        }),
+      }).then(r => r.json());
+      if (!res.ok) {
+        showCreateError('启动失败：' + res.error);
+        appendStudioLog('启动失败: ' + res.error);
+        return;
+      }
+      appendStudioLog(`已为项目 ${res.project} 启动任务 ${res.job_id}`);
+      pollJob(res.job_id, res.project);
+      return;
+    }
+
+    const payload = buildCreatePayload();
+    const isDirect = payload.gen_mode === 'direct';
+    $('#studioLog').textContent = isDirect ? '正在创建直导项目并导入立绘…' : '正在创建项目并提交生图任务…';
+    const res = await fetch('/api/studio/create_generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project: studioState.activeProject,
-        design_prompt: $('#inpDesignPrompt').value.trim(),
-        compute_backend: $('#selComputeBackend').value,
-      }),
+      body: JSON.stringify(payload),
     }).then(r => r.json());
     if (!res.ok) {
-      $('#pipeDetailBanner').textContent = '❌ 启动失败：' + res.error;
+      // Isolate creation failure strictly in left form banner so old project's right-side progress is never polluted!
+      showCreateError('启动失败：' + res.error);
       appendStudioLog('启动失败: ' + res.error);
       return;
     }
-    appendStudioLog(`已为项目 ${res.project} 开始生图任务 ${res.job_id}`);
+    if (res.renamed_from) {
+      $('#inpProject').value = res.project;
+      appendStudioLog(`原项目名 "${res.renamed_from}" 已存在，已自动新建为 "${res.project}"（不覆盖旧数据）`);
+    }
+    studioState.uploadedPath = null;
+    studioState.uploadedName = null;
+    $('#autoPipeBar').style.display = 'block';
+    $('#pipeDetailBanner').textContent = isDirect
+      ? `⏳ 项目「${res.project}」已创建，正在导入正面立绘…`
+      : `⏳ 项目「${res.project}」已创建，正在提交生图任务…`;
+    appendStudioLog(`已创建项目 ${res.project}，开始执行任务 ${res.job_id}`);
     pollJob(res.job_id, res.project);
-    return;
+  } catch (err) {
+    showCreateError('请求异常：' + err.message);
+    appendStudioLog('请求异常: ' + err.message);
+  } finally {
+    btn.disabled = false;
   }
-
-  const payload = buildCreatePayload();
-  $('#pipeDetailBanner').textContent = '⏳ 正在创建项目目录并提交任务…';
-  $('#studioLog').textContent = '正在创建项目并提交任务…';
-  const res = await fetch('/api/studio/create_generate', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).then(r => r.json());
-  if (!res.ok) {
-    $('#pipeDetailBanner').textContent = '❌ 启动失败：' + res.error;
-    appendStudioLog('启动失败: ' + res.error);
-    return;
-  }
-  if (res.renamed_from) {
-    $('#inpProject').value = res.project;
-    appendStudioLog(`原项目名 "${res.renamed_from}" 已存在，已自动新建为 "${res.project}"（不覆盖旧数据）`);
-  }
-  studioState.uploadedPath = null;
-  appendStudioLog(`已创建项目 ${res.project}，开始执行任务 ${res.job_id}`);
-  pollJob(res.job_id, res.project);
 };
 
 $('#btnApproveOnly').onclick = async () => {
@@ -1419,8 +1561,7 @@ $('#btnApproveAndSplit').onclick = async () => {
 
 $('#btnReviseGen').onclick = async () => {
   if (!studioState.activeProject) {
-    $('#autoPipeBar').style.display = 'block';
-    $('#pipeDetailBanner').textContent = '❌ 请先在左侧选择一个已有项目后再继续修图。';
+    showCreateError('请先在左侧选择一个已有项目后再使用「✏️ 图像编辑」。');
     return;
   }
   const rawNotes = $('#inpReviseNotes').value.trim();
@@ -1428,18 +1569,18 @@ $('#btnReviseGen').onclick = async () => {
   const notes = rawNotes || rawPrefix;
   if (!notes) {
     $('#autoPipeBar').style.display = 'block';
-    $('#pipeDetailBanner').textContent = '⚠️ 请先在下方输入框填写你的修改意见（例如：保留原图半透明长袖、不要发箍、双腿略缩短）再点击继续修图。';
+    $('#pipeDetailBanner').textContent = '⚠️ 请先在上方输入框填写你的修改意见（例如：保留原图半透明长袖、不要发箍、双腿略缩短）再点击「✏️ 图像编辑」。';
     $('#inpReviseNotes').focus();
-    appendStudioLog('请先输入修改意见后再继续修图。');
+    appendStudioLog('请先输入修改意见后再点击「✏️ 图像编辑」。');
     return;
   }
   if (studioState._diskSyncTimer) { clearTimeout(studioState._diskSyncTimer); studioState._diskSyncTimer = null; }
   const btn = $('#btnReviseGen');
   const origText = btn.textContent;
   btn.disabled = true;
-  btn.textContent = '⏳ 正在提交修图…';
+  btn.textContent = '⏳ 正在提交编辑…';
   $('#autoPipeBar').style.display = 'block';
-  $('#pipeDetailBanner').textContent = '⏳ 正在写入你的修改意见并启动新一版生图，请稍候…';
+  $('#pipeDetailBanner').textContent = '⏳ 正在写入你的修改意见并启动新一版图像编辑，请稍候…';
   try {
     const res = await fetch('/api/studio/revise', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1452,7 +1593,7 @@ $('#btnReviseGen').onclick = async () => {
       }),
     }).then(r => r.json());
     if (!res.ok) {
-      $('#pipeDetailBanner').textContent = '❌ 修图启动失败：' + (res.error || '未知错误');
+      $('#pipeDetailBanner').textContent = '❌ 图像编辑启动失败：' + (res.error || '未知错误');
       appendStudioLog('修图启动失败: ' + res.error);
       return;
     }
@@ -1913,9 +2054,22 @@ async function initPreview() {
   window.Live2DSemanticController = { applyIntent, playMotion3, playSequenceById: id => { const s = (presets.preview_sequences || []).find(x => x.id === id); if (s) playSequence(s); return !!s; }, setExpression: applyExpression, stopMotion, getState };
 
   let prevMs = performance.now(), nextBlinkAt = performance.now() / 1000 + 2.8;
+  let fpsFrames = 0, fpsWindowStart = prevMs;
+  const fpsBadgeEl = $('#fpsBadge');
   function tick(nowMs) {
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - prevMs) / 1000)); prevMs = nowMs; const t = nowMs / 1000;
     if (previewPane.classList.contains('active')) {
+      fpsFrames += 1;
+      const fpsElapsed = nowMs - fpsWindowStart;
+      if (fpsElapsed >= 500) {
+        const fpsVal = Math.round((fpsFrames * 1000) / fpsElapsed);
+        fpsFrames = 0;
+        fpsWindowStart = nowMs;
+        if (fpsBadgeEl) {
+          fpsBadgeEl.textContent = `${fpsVal} FPS`;
+          fpsBadgeEl.className = 'fps-pill' + (fpsVal < 30 ? ' low' : (fpsVal < 50 ? ' mid' : ''));
+        }
+      }
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (sizeDirty || dpr !== lastDpr || !canObserveSize) {
         resizeCanvas(dpr);
@@ -2143,6 +2297,295 @@ if ($('#btnCheckKaggle')) {
   };
 }
 
+/* ==================== BATCH DIRECT-IMPORT QUEUE UI ==================== */
+function showBatchError(msg) {
+  const el = $('#batchErrorBanner');
+  if (!el) return;
+  if (!msg) { el.style.display = 'none'; el.textContent = ''; }
+  else { el.style.display = 'block'; el.textContent = '❌ ' + msg; }
+}
+
+function renderBatchStaged() {
+  const list = $('#batchStagedList');
+  const badge = $('#batchCountBadge');
+  if (!list || !badge) return;
+  badge.textContent = `${studioState.batchStaged.length} 张待排队`;
+  if (!studioState.batchStaged.length) {
+    list.innerHTML = '<div class="empty-hint" style="padding:12px;">尚未添加立绘文件</div>';
+    return;
+  }
+  list.innerHTML = '';
+  studioState.batchStaged.forEach((it, idx) => {
+    const row = document.createElement('div');
+    row.className = 'batch-staged-row';
+    const img = document.createElement('img');
+    img.src = it.dataUrl || '';
+    img.alt = it.filename;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const fn = document.createElement('div');
+    fn.className = 'fname';
+    fn.textContent = `${idx + 1}. ${it.filename}` + (it.uploading ? '（上传中…）' : (it.error ? `（失败: ${it.error}）` : ''));
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = it.project || '';
+    inp.placeholder = '项目名（留空按文件名）';
+    inp.oninput = () => { it.project = inp.value.trim(); };
+    meta.append(fn, inp);
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn';
+    delBtn.style.cssText = 'padding:2px 6px;font-size:10px;';
+    delBtn.textContent = '✕';
+    delBtn.title = '移除';
+    delBtn.onclick = () => {
+      studioState.batchStaged.splice(idx, 1);
+      renderBatchStaged();
+    };
+    row.append(img, meta, delBtn);
+    list.append(row);
+  });
+}
+
+async function addBatchFiles(fileList) {
+  showBatchError('');
+  const files = Array.from(fileList || []).filter(f => f && (!f.type || f.type.startsWith('image/')));
+  if (!files.length) return;
+  for (const file of files) {
+    const baseProj = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 40);
+    const entry = { filename: file.name, project: baseProj, path: null, dataUrl: '', uploading: true, error: null };
+    studioState.batchStaged.push(entry);
+    renderBatchStaged();
+    await new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        entry.dataUrl = reader.result;
+        renderBatchStaged();
+        try {
+          const res = await fetch('/api/studio/upload', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: file.name, data_url: reader.result }),
+          }).then(r => r.json());
+          if (res.ok) {
+            entry.path = res.path;
+          } else {
+            entry.error = res.error || '上传失败';
+          }
+        } catch (err) {
+          entry.error = err.message;
+        } finally {
+          entry.uploading = false;
+          renderBatchStaged();
+          resolve();
+        }
+      };
+      reader.onerror = () => { entry.uploading = false; entry.error = '读取文件失败'; renderBatchStaged(); resolve(); };
+      reader.readAsDataURL(file);
+    });
+  }
+}
+
+function renderBatchStatus(st) {
+  if (!st) return;
+  const gpu = st.local_gpu;
+  if ($('#batchLocalGpuBadge')) {
+    if (gpu && gpu.ok) {
+      $('#batchLocalGpuBadge').className = 'badge ' + (gpu.free_gb >= 8 ? 'ok' : 'warn');
+      $('#batchLocalGpuBadge').textContent = `本机空闲 ${gpu.free_gb.toFixed(1)} / ${gpu.total_gb.toFixed(0)} GB`;
+    } else {
+      $('#batchLocalGpuBadge').className = 'badge';
+      $('#batchLocalGpuBadge').textContent = '本机 GPU 未知';
+    }
+  }
+  const active = Boolean(st.active);
+  if ($('#btnStartBatch')) $('#btnStartBatch').disabled = active;
+  if ($('#btnCancelBatch')) $('#btnCancelBatch').disabled = !active;
+  if ($('#batchBackendBadge')) {
+    $('#batchBackendBadge').textContent = '当前后端：' + (st.active_backend_label || '—');
+    $('#batchBackendBadge').className = 'badge ' + (active ? 'accent' : '');
+  }
+  if ($('#batchStatusBadge')) {
+    const map = {
+      idle: ['badge', '空闲'],
+      running: ['badge accent', '运行中'],
+      completed: ['badge ok', '已完成'],
+      cancelled: ['badge warn', '已取消'],
+      failed: ['badge danger', '异常终止'],
+    };
+    const [cls, txt] = map[st.status] || ['badge', st.status || '空闲'];
+    $('#batchStatusBadge').className = cls;
+    $('#batchStatusBadge').textContent = txt;
+  }
+  const total = Number(st.total || 0);
+  const done = Number(st.done || 0);
+  const failed = Number(st.failed || 0);
+  const pct = total > 0 ? Math.round(((done + failed) / total) * 100) : 0;
+  if ($('#batchProgressFill')) $('#batchProgressFill').style.width = pct + '%';
+  if ($('#batchProgressText')) {
+    $('#batchProgressText').textContent = total > 0
+      ? `批次 ${st.batch_id || ''} · 已完成 ${done}/${total}${failed ? ` · 失败 ${failed}` : ''} (${pct}%)`
+      : '暂无运行中的批量队列';
+  }
+  if ($('#batchFallbackCount')) {
+    const fbs = st.fallback_events || [];
+    $('#batchFallbackCount').textContent = fbs.length ? `⚡ 自动回退 ${fbs.length} 次` : '';
+  }
+  if ($('#batchWaitBanner')) {
+    if (st.waiting_reason) {
+      $('#batchWaitBanner').style.display = 'block';
+      $('#batchWaitBanner').textContent = '⏳ ' + st.waiting_reason;
+    } else {
+      $('#batchWaitBanner').style.display = 'none';
+    }
+  }
+  const list = $('#batchItemsList');
+  if (list) {
+    const items = st.items || [];
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-hint">在左侧拖入多张正面立绘并点击「🚀 启动批量直导队列」后，此处实时显示每个角色的执行阶段、实际用卡与预览入口。</div>';
+    } else {
+      list.innerHTML = '';
+      items.forEach((it, idx) => {
+        const row = document.createElement('div');
+        row.className = 'batch-item-row ' + (it.status || 'queued');
+        const statusMap = {
+          queued: ['badge', '排队中'],
+          running: ['badge accent', '执行中'],
+          done: ['badge ok', '完成'],
+          failed: ['badge danger', '失败'],
+          cancelled: ['badge warn', '已取消'],
+        };
+        const [sCls, sTxt] = statusMap[it.status] || ['badge', it.status || ''];
+        row.innerHTML = `
+          <div class="batch-item-idx">#${idx + 1}</div>
+          <div class="batch-item-main">
+            <div class="batch-item-title">
+              <span>${it.project}</span>
+              <span class="${sCls}" style="padding:1px 6px;font-size:10px;">${sTxt}</span>
+              ${it.backend ? `<span class="badge" style="padding:1px 6px;font-size:10px;">${it.backend}</span>` : ''}
+            </div>
+            <div class="batch-item-detail">${it.detail || it.filename}</div>
+          </div>
+          <div class="batch-item-actions"></div>
+        `;
+        const act = row.querySelector('.batch-item-actions');
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn';
+        openBtn.style.cssText = 'padding:2px 7px;font-size:10.5px;';
+        openBtn.textContent = '查看项目';
+        openBtn.onclick = async () => {
+          switchView('studio');
+          await refreshProjects(it.project);
+        };
+        act.append(openBtn);
+        if (it.model3) {
+          const prevBtn = document.createElement('button');
+          prevBtn.className = 'btn ok';
+          prevBtn.style.cssText = 'padding:2px 7px;font-size:10.5px;';
+          prevBtn.textContent = '✨ 预览';
+          prevBtn.onclick = async () => {
+            await fetch('/api/studio/select_model', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: it.model3 }),
+            });
+            await loadModelList();
+            switchView('preview');
+          };
+          act.append(prevBtn);
+        }
+        list.append(row);
+      });
+    }
+  }
+  if ($('#batchLog') && st.logs && st.logs.length) {
+    $('#batchLog').textContent = st.logs.join('\n');
+    $('#batchLog').scrollTop = $('#batchLog').scrollHeight;
+  }
+}
+
+async function refreshBatchStatus() {
+  try {
+    const st = await fetch('/api/studio/batch/status').then(r => r.json());
+    if (st && st.ok) {
+      renderBatchStatus(st);
+      if (st.active) {
+        if (!studioState.batchPollTimer) {
+          studioState.batchPollTimer = setInterval(refreshBatchStatus, 2500);
+        }
+      } else if (studioState.batchPollTimer) {
+        clearInterval(studioState.batchPollTimer);
+        studioState.batchPollTimer = null;
+        await refreshProjects(studioState.activeProject);
+        await loadModelList();
+      }
+    }
+  } catch (err) {}
+}
+
+function initBatchUI() {
+  const dz = $('#batchDropzone'), fi = $('#batchFileInput');
+  if (dz && fi) {
+    dz.onclick = () => fi.click();
+    dz.ondragover = e => { e.preventDefault(); dz.classList.add('drag'); };
+    dz.ondragleave = () => dz.classList.remove('drag');
+    dz.ondrop = e => { e.preventDefault(); dz.classList.remove('drag'); addBatchFiles(e.dataTransfer.files); };
+    fi.onchange = () => { addBatchFiles(fi.files); fi.value = ''; };
+  }
+  if ($('#btnClearBatchFiles')) {
+    $('#btnClearBatchFiles').onclick = () => { studioState.batchStaged = []; renderBatchStaged(); showBatchError(''); };
+  }
+  if ($('#selBatchPolicy')) {
+    const syncVramRow = () => {
+      const p = $('#selBatchPolicy').value;
+      if ($('#batchVramRow')) $('#batchVramRow').style.display = (p === 'zerogpu_fallback_local' || p === 'local_only') ? 'flex' : 'none';
+    };
+    $('#selBatchPolicy').onchange = syncVramRow;
+    syncVramRow();
+  }
+  if ($('#btnRefreshBatch')) $('#btnRefreshBatch').onclick = refreshBatchStatus;
+  if ($('#btnStartBatch')) {
+    $('#btnStartBatch').onclick = async () => {
+      showBatchError('');
+      if (studioState.batchStaged.some(x => x.uploading)) {
+        showBatchError('仍有图片正在上传中，请稍候 1 秒后再启动。');
+        return;
+      }
+      const valid = studioState.batchStaged.filter(x => x.path);
+      if (!valid.length) {
+        showBatchError('请先添加至少 1 张正面立绘。');
+        return;
+      }
+      const res = await fetch('/api/studio/batch/create', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: valid.map(x => ({ filename: x.filename, path: x.path, project: x.project })),
+          auto_approve: Boolean($('#chkBatchAutoApprove')?.checked),
+          compute_policy: $('#selBatchPolicy')?.value || 'zerogpu_fallback_local',
+          vram_min_gb: Number($('#inpBatchVramMin')?.value || 8),
+        }),
+      }).then(r => r.json());
+      if (!res.ok) {
+        showBatchError(res.error || '启动批量队列失败');
+        return;
+      }
+      studioState.batchStaged = [];
+      renderBatchStaged();
+      renderBatchStatus(res.status);
+      if (!studioState.batchPollTimer) {
+        studioState.batchPollTimer = setInterval(refreshBatchStatus, 2500);
+      }
+    };
+  }
+  if ($('#btnCancelBatch')) {
+    $('#btnCancelBatch').onclick = async () => {
+      const res = await fetch('/api/studio/batch/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }).then(r => r.json());
+      if (res.status) renderBatchStatus(res.status);
+    };
+  }
+}
+
 /* ==================== BOOTSTRAP ==================== */
 if ($('#selComputeBackend')) {
   $('#selComputeBackend').addEventListener('change', e => {
@@ -2156,11 +2599,14 @@ async function boot() {
   $('#globalStatus').textContent = health.model ? `在线 · 模型 ${health.model}` : '在线 · 生图工作台就绪';
 
   const hashTab = location.hash.replace('#', '');
-  const initialTab = ['studio', 'preview'].includes(hashTab) ? hashTab : (health.default_tab || 'studio');
+  const initialTab = ['studio', 'batch', 'preview'].includes(hashTab) ? hashTab : (health.default_tab || 'studio');
+  initBatchUI();
   switchView(initialTab);
   void refreshZeroGpuQuota();
+  void refreshBatchStatus();
 
-  // Restore active project across browser refreshes, prioritizing any currently running server job!
+  // Only auto-attach to a project on boot if the server currently has an actively running job!
+  // Otherwise start cleanly in blank new-project draft mode so old projects & errors never bleed in.
   let savedProj = null;
   try { savedProj = localStorage.getItem('live2d_active_project') || null; } catch (e) {}
   let activeJobs = [];
@@ -2174,11 +2620,12 @@ async function boot() {
     initialProject = savedProj;
   } else if (activeJobs.length) {
     initialProject = activeJobs[0].project;
-  } else if (savedProj) {
-    initialProject = savedProj;
   }
 
   await Promise.all([loadEnvStatus(), loadProviders(), refreshProjects(initialProject), loadModelList()]);
+  if (!initialProject) {
+    enterNewProjectDraft();
+  }
   try {
     const savedBackend = localStorage.getItem('live2d_compute_backend');
     if (savedBackend && $('#selComputeBackend')) {

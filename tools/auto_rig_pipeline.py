@@ -940,6 +940,7 @@ def run_refine_head_hat(
     headwear_prompt: str = "",
     split_lining: bool = False,
     backend: str = "hf",
+    env: dict | None = None,
     log_fn: Callable[[str], None] | None = None,
 ) -> dict:
     qwen_png = project_dir / "raw/generated/base_open" / f"a{attempt:02d}/qwen.png"
@@ -963,7 +964,7 @@ def run_refine_head_hat(
     ]
     if split_lining:
         cmd.append("--split-lining")
-    rc, tail = _stream_cmd(cmd, log_fn=log_fn)
+    rc, tail = _stream_cmd(cmd, env=env, log_fn=log_fn)
     if rc != 0:
         return {"ok": False, "error": tail}
     stats = {}
@@ -989,6 +990,7 @@ def upgrade_split_ultra4k(
     backend: str = "hf",
     device: str | None = None,
     pause_hf_after_refine: bool = True,
+    env: dict | None = None,
     log_fn: Callable[[str], None] | None = None,
 ) -> dict:
     """Option-1 Ultra-4K upgrade (3840x3840 default):
@@ -1034,6 +1036,7 @@ def upgrade_split_ultra4k(
             headwear_prompt=headwear_prompt,
             split_lining=False,
             backend=backend,
+            env=env,
             log_fn=log_fn,
         )
         if not refine_res.get("ok"):

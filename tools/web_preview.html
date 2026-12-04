@@ -12,6 +12,7 @@
     <div class="brand">Live2D Generator Studio <span class="brand-badge">Ultra-4K · LLM Semantic</span></div>
     <div class="nav-tabs">
       <button class="nav-btn active" data-view="studio">🎨 角色生图与自动制作</button>
+      <button class="nav-btn" data-view="batch">📦 批量直导队列</button>
       <button class="nav-btn" data-view="preview">✨ Live2D 预览与语义控制</button>
     </div>
     <div class="nav-right">
@@ -74,21 +75,23 @@
 
         <div class="sec card">
           <div class="sec-title">
-            <span>2. 生图模型配置（本机 / HF 任意模型）</span>
-            <button id="btnToggleProviderJson" class="btn" style="padding:3px 7px;font-size:11px;">编辑配置 JSON</button>
+            <span id="card2Title">2. 生图模型配置（本机 / HF 任意模型）</span>
+            <button id="btnToggleProviderJson" class="btn" style="padding:3px 7px;font-size:11px;flex-shrink:0;">编辑配置 JSON</button>
           </div>
-          <div class="row">
-            <label>模型预设</label>
-            <select id="providerSelect"></select>
-          </div>
-          <div id="providerSummary" style="font-size:11px;color:var(--muted);margin-bottom:6px;"></div>
-          <div id="providerJsonWrap" style="display:none;margin-top:8px;">
-            <textarea id="providerJsonEditor" rows="8" class="code"></textarea>
-            <div class="row" style="margin-top:6px;margin-bottom:0;">
-              <button id="btnSaveProviders" class="btn primary" style="flex:1;">保存到 config/gen_providers.json</button>
+          <div id="providerModelSection">
+            <div class="row">
+              <label>模型预设</label>
+              <select id="providerSelect"></select>
+            </div>
+            <div id="providerSummary" style="font-size:11px;color:var(--muted);margin-bottom:6px;"></div>
+            <div id="providerJsonWrap" style="display:none;margin-top:8px;">
+              <textarea id="providerJsonEditor" rows="8" class="code"></textarea>
+              <div class="row" style="margin-top:6px;margin-bottom:0;">
+                <button id="btnSaveProviders" class="btn primary" style="flex:1;">保存到 config/gen_providers.json</button>
+              </div>
             </div>
           </div>
-          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+          <div id="computeBackendWrap" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
             <div class="row" style="margin-bottom:6px;">
               <label>推理用卡</label>
               <select id="selComputeBackend">
@@ -103,7 +106,7 @@
             <div id="zeroGpuQuotaBox" style="font-size:11px;color:var(--muted);background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:7px;padding:6px 8px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                 <span id="zeroGpuQuotaText">正在查询 HF ZeroGPU 剩余额度…</span>
-                <button id="btnRefreshQuota" class="btn" style="padding:2px 6px;font-size:10px;">刷新额度</button>
+                <button id="btnRefreshQuota" class="btn" style="padding:2px 6px;font-size:10px;flex-shrink:0;">刷新额度</button>
               </div>
               <div style="height:5px;background:rgba(255,255,255,0.08);border-radius:4px;overflow:hidden;margin-top:5px;">
                 <div id="zeroGpuQuotaBar" style="height:100%;width:0%;background:#46d39a;transition:width .3s;"></div>
@@ -114,8 +117,8 @@
 
         <div class="sec card">
           <div class="sec-title">
-            <span>3. 输入素材与角色设定</span>
-            <button id="btnNewBlankProject" class="btn" style="padding:2px 7px;font-size:11px;" title="清空右侧当前项目视图并准备新建空白项目">➕ 开新项目</button>
+            <span id="card3Title">3. 输入素材与角色设定</span>
+            <button id="btnNewBlankProject" class="btn" style="padding:2px 7px;font-size:11px;flex-shrink:0;" title="清空右侧当前项目视图并准备新建空白项目">➕ 开新项目</button>
           </div>
           <div class="row">
             <label>项目名称</label>
@@ -132,7 +135,7 @@
             <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">角色设计提示词（图生图可留空：留空时自动由配置的 API Key 模型看图编写；自行设计必填）</label>
             <textarea id="inpDesignPrompt" rows="3" placeholder="上传图片后可直接留空，系统会自动调用你配置的 API Key 看图编写正面化提示词；也可以填写补充要求（如：保留猫耳帽与围巾）"></textarea>
           </div>
-          <div class="row">
+          <div id="canvasRowWrap" class="row">
             <label>输出画幅</label>
             <select id="selCanvas">
               <option value="">自动估算 Ultra-HD（推荐）</option>
@@ -141,6 +144,7 @@
               <option value="960x1664">960 × 1664（标准竖版全身）</option>
             </select>
           </div>
+          <div id="createErrorBanner" class="create-err-banner" style="display:none;"></div>
           <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:6px;">
             <button id="btnCreateOnly" class="btn" style="padding:8px;font-size:12px;" title="仅初始化项目目录与参考图，不立即触发算力生图">📁 仅创建项目</button>
             <button id="btnStartGen" class="btn primary" style="padding:8px;font-size:12.5px;">🚀 开始生图</button>
@@ -209,10 +213,10 @@
               <button id="btnApproveOnly" class="btn">仅放行暂不运行</button>
             </div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;">
+          <div id="gateReviseRow" style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;">
             <input id="inpReviseNotes" type="text" placeholder="不满意？写修改意见（如：眼睛再大一点、双臂自然下垂）">
             <input id="inpRevisePrefix" type="text" placeholder="可选：追加到提示词开头的修正句">
-            <button id="btnReviseGen" class="btn warn">✏️ 继续修图 (生成下一版)</button>
+            <button id="btnReviseGen" class="btn warn">✏️ 图像编辑</button>
           </div>
         </div>
 
@@ -250,11 +254,11 @@
 
         <!-- Reference vs Generated Comparison (auto-hidden once split stage begins) -->
         <div id="compareSection" style="display:flex;flex-direction:column;gap:10px;">
-          <div class="compare-grid">
-            <div class="img-box">
+          <div id="compareGrid" class="compare-grid">
+            <div id="refImgBox" class="img-box">
               <div class="img-box-head">
-                <span>原始参考图 (Reference)</span>
-                <span style="display:inline-flex;align-items:center;gap:5px;">
+                <span class="img-head-title">原始参考图 (Reference)</span>
+                <span class="img-head-tools">
                   <span id="refMeta">—</span>
                   <span id="refZoomBadge" class="badge" style="padding:1px 5px;font-size:10px;">100%</span>
                   <button id="btnResetRefZoom" class="btn" style="padding:1px 6px;font-size:10px;" title="双击画面也可重置缩放">重置</button>
@@ -264,19 +268,19 @@
             </div>
             <div class="img-box">
               <div class="img-box-head">
-                <span id="genBoxLabel">生成正面立绘 (Generated)</span>
-                <span style="display:inline-flex;align-items:center;gap:5px;">
+                <span id="genBoxLabel" class="img-head-title">生成正面立绘 (Generated)</span>
+                <span class="img-head-tools">
                   <span id="genMeta">—</span>
                   <span id="genZoomBadge" class="badge" style="padding:1px 5px;font-size:10px;">100%</span>
                   <button id="btnResetGenZoom" class="btn" style="padding:1px 6px;font-size:10px;" title="双击画面也可重置缩放">重置</button>
                 </span>
               </div>
-              <div class="img-box-body zoomable" id="genBoxBody" title="滚轮缩放 · 拖动平移 · 双击重置"><div class="empty-hint">点击左侧「创建项目并开始生图」或选择已有项目查看生成图</div></div>
+              <div class="img-box-body zoomable" id="genBoxBody" title="滚轮缩放 · 拖动平移 · 双击重置"><div class="empty-hint">点击左侧「开始生图」或选择已有项目查看立绘</div></div>
             </div>
           </div>
 
           <!-- Attempt history strip -->
-          <div>
+          <div id="attemptStripWrap">
             <div class="sec-title"><span>历史尝试版本（点击切换对照 · 画面内支持滚轮放大与拖动）</span></div>
             <div id="attemptStrip" class="attempt-strip"><div style="color:var(--muted);font-size:12px;">暂无历史出图记录</div></div>
           </div>
@@ -291,12 +295,105 @@
     </div>
   </section>
 
-  <!-- ==================== VIEW 2: LIVE2D PREVIEW & LLM SEMANTIC ==================== -->
+  <!-- ==================== VIEW 2: BATCH DIRECT-IMPORT QUEUE ==================== -->
+  <section id="view-batch" class="view">
+    <div class="batch-layout">
+      <aside class="studio-left">
+        <div class="sec card">
+          <div class="sec-title">
+            <span>1. 批量添加正面立绘（支持多选 / 拖拽）</span>
+            <span id="batchCountBadge" class="badge accent">0 张待排队</span>
+          </div>
+          <div id="batchDropzone" class="dropzone" style="padding:16px 12px;">
+            <div id="batchDropHint">点击或拖入多张角色正面立绘（PNG / JPG / WEBP）</div>
+            <div style="font-size:10.5px;color:var(--muted);margin-top:4px;">面向多角色游戏立绘直导：跳过生图，按顺序串行完成拆层 → Ultra-4K → Cubism 绑定</div>
+            <input id="batchFileInput" type="file" accept="image/*" multiple style="display:none;">
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:6px;">
+            <span style="font-size:11px;color:var(--muted);">待导入清单（可修改项目名或移除）</span>
+            <button id="btnClearBatchFiles" class="btn" style="padding:2px 7px;font-size:11px;">清空待选</button>
+          </div>
+          <div id="batchStagedList" class="batch-staged-list">
+            <div class="empty-hint" style="padding:12px;">尚未添加立绘文件</div>
+          </div>
+        </div>
+
+        <div class="sec card">
+          <div class="sec-title">
+            <span>2. 自动放行与算力策略</span>
+            <span id="batchLocalGpuBadge" class="badge">检测显存…</span>
+          </div>
+          <label style="display:flex;align-items:flex-start;gap:7px;cursor:pointer;font-size:11.5px;margin-bottom:8px;line-height:1.4;">
+            <input id="chkBatchAutoApprove" type="checkbox" checked style="margin-top:2px;">
+            <span><strong>自动放行并全自动绑定</strong><br><span style="color:var(--muted);font-size:10.5px;">开启后跳过逐张人工确认，每张直导后自动跑完拆层 → Ultra-4K → Cubism 绑定 → SDK 验收；关闭则仅批量导入到工作台待确认。</span></span>
+          </label>
+          <div class="row">
+            <label>算力策略</label>
+            <select id="selBatchPolicy">
+              <option value="zerogpu_fallback_local" selected>ZeroGPU 优先 → 用尽自动回退本机 GPU（显存门禁）</option>
+              <option value="zerogpu_wait_reset">ZeroGPU 优先 → 用尽自动休眠等待配额重置</option>
+              <option value="local_only">纯本机显卡串行（带显存门禁保护）</option>
+              <option value="hf_l40s_batch">HF 专享 L40S 批量连跑（队列结束后统一暂停停费）</option>
+              <option value="kaggle_only">Kaggle Dual-T4 免费云端串行</option>
+            </select>
+          </div>
+          <div class="row" id="batchVramRow">
+            <label title="回退或使用本机 GPU 时要求的最低可用显存，避免与其他训练任务爆显存">显存门禁</label>
+            <input id="inpBatchVramMin" type="number" min="0" max="48" step="0.5" value="8" style="width:90px;">
+            <span style="font-size:11px;color:var(--muted);">GB 空闲显存（不足时自动等待释放）</span>
+          </div>
+          <div id="batchErrorBanner" class="create-err-banner" style="display:none;"></div>
+          <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:6px;margin-top:8px;">
+            <button id="btnStartBatch" class="btn primary" style="padding:8px;font-size:12.5px;">🚀 启动批量直导队列</button>
+            <button id="btnCancelBatch" class="btn warn" style="padding:8px;font-size:12px;" disabled>⏹ 停止队列</button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="studio-right">
+        <div class="card">
+          <div class="sec-title" style="margin-bottom:6px;">
+            <span>批量任务总览</span>
+            <span style="display:inline-flex;gap:6px;align-items:center;">
+              <span id="batchBackendBadge" class="badge">当前后端：—</span>
+              <span id="batchStatusBadge" class="badge">空闲</span>
+            </span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-bottom:5px;">
+            <span id="batchProgressText">暂无运行中的批量队列</span>
+            <span id="batchFallbackCount" style="color:var(--muted);"></span>
+          </div>
+          <div class="batch-progress-track"><div id="batchProgressFill" class="batch-progress-fill"></div></div>
+          <div id="batchWaitBanner" style="display:none;margin-top:8px;font-size:11.5px;color:#f2cb79;background:var(--warn-soft);border:1px solid rgba(224,169,67,.45);border-radius:3px;padding:6px 9px;"></div>
+        </div>
+
+        <div class="card" style="flex:1;min-height:220px;display:flex;flex-direction:column;">
+          <div class="sec-title" style="margin-bottom:6px;">
+            <span>队列角色明细</span>
+            <button id="btnRefreshBatch" class="btn" style="padding:2px 7px;font-size:11px;">刷新状态</button>
+          </div>
+          <div id="batchItemsList" class="batch-items-list">
+            <div class="empty-hint">在左侧拖入多张正面立绘并点击「🚀 启动批量直导队列」后，此处实时显示每个角色的执行阶段、实际用卡与预览入口。</div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-title"><span>批量队列执行日志</span></div>
+          <div id="batchLog" class="log-box" style="max-height:185px;">等待启动批量队列…</div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== VIEW 3: LIVE2D PREVIEW & LLM SEMANTIC ==================== -->
   <section id="view-preview" class="view">
     <div class="preview-layout">
       <div id="stageWrap" class="stage-wrap">
         <div class="topbar">
-          <div class="pill"><span id="statusDot" class="dot"></span><span id="statusText">等待加载 Live2D 模型…</span></div>
+          <div style="display:inline-flex;align-items:center;gap:6px;pointer-events:auto;">
+            <div class="pill"><span id="statusDot" class="dot"></span><span id="statusText">等待加载 Live2D 模型…</span></div>
+            <div id="fpsBadge" class="fps-pill" title="WebGL2 实时渲染帧率">-- FPS</div>
+          </div>
           <div class="toolbar-btns">
             <select id="modelSelect" style="width:210px;padding:4px 8px;background:rgba(15,19,26,.85);"></select>
             <button class="icon-btn active" data-bg="">暗色</button>

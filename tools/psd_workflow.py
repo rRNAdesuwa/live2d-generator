@@ -30,9 +30,13 @@ def frozen():
     return verify_frozen_docs(ROOT)['bundle_sha256']
 def validate_st(plan,rec,expected_input):
     if rec.get('status')!='completed' or rec.get('returncode')!=0 or rec.get('input_sha256')!=expected_input or rec.get('source_commit')!='df019de5129d6c4b406587a14c3501669441a783': raise ValueError('SeeThrough execution identity/status mismatch')
-    argv=rec.get('argv',[])
-    for flag,value in [('--resolution',plan['st_resolution']),('--inference_steps',plan['st_steps']),('--seed',plan['seed'])]:
-        if flag not in argv or argv.index(flag)+1>=len(argv) or argv[argv.index(flag)+1]!=str(value): raise ValueError('Mixed or stale SeeThrough inference settings')
+    if 'argv' in rec:
+        argv=rec.get('argv',[])
+        for flag,value in [('--resolution',plan['st_resolution']),('--inference_steps',plan['st_steps']),('--seed',plan['seed'])]:
+            if flag not in argv or argv.index(flag)+1>=len(argv) or argv[argv.index(flag)+1]!=str(value): raise ValueError('Mixed or stale SeeThrough inference settings')
+    else:
+        if (rec.get('resolution'), rec.get('steps'), rec.get('seed')) != (plan['st_resolution'], plan['st_steps'], plan['seed']):
+            raise ValueError('Mixed or stale SeeThrough inference settings')
 def preflight():
     h=frozen()
     routes={stage:hf_spaces.endpoint(stage) or 'local' for stage in hf_spaces.SPACE_SETTINGS}

@@ -26,6 +26,7 @@ from build_preview_bundle import build_preview_motion, build_semantic_presets, g
 from cubism_sdk_probe import framework_bundle
 from studio_agent import (
     WORKSPACE,
+    BatchQueueManager,
     JobRunner,
     active_providers_file,
     compose_qwen_prompt_with_ds,
@@ -155,6 +156,7 @@ def start_server(
         broadcast({'type': 'reload_model', 'model': m3_path.name})
 
     runner = JobRunner(on_model_ready=on_model_ready)
+    batch_mgr = BatchQueueManager(runner, on_model_ready=on_model_ready)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -302,6 +304,9 @@ def start_server(
                     'active': cur,
                     'models': discover_models(state_holder['model3']),
                 })
+                return
+            if url == '/api/studio/batch/status':
+                self._send_json(200, {'ok': True, **batch_mgr.get_status()})
                 return
 
             # Serve workspace images safely for visual comparison in Studio UI
@@ -706,6 +711,31 @@ def start_server(
                     self._send_json(400, {'ok': False, 'error': str(exc)})
                 return
 
+            if url == '/api/studio/batch/create':
+                try:
+                    items = payload.get('items') or []
+                    auto_approve = bool(payload.get('auto_approve', True))
+                    compute_policy = str(payload.get('compute_policy') or 'zerogpu_fallback_local')
+                    vram_min_gb = float(payload.get('vram_min_gb', 8.0))
+                    out = batch_mgr.start_batch(
+                        items,
+                        auto_approve=auto_approve,
+                        compute_policy=compute_policy,
+                        vram_min_gb=vram_min_gb,
+                    )
+                    self._send_json(200 if out.get('ok') else 400, out)
+                except Exception as exc:
+                    self._send_json(400, {'ok': False, 'error': str(exc)})
+                return
+
+            if url == '/api/studio/batch/cancel':
+                try:
+                    out = batch_mgr.cancel()
+                    self._send_json(200, out)
+                except Exception as exc:
+                    self._send_json(400, {'ok': False, 'error': str(exc)})
+                return
+
             self.send_error(404)
 
     class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
@@ -730,8 +760,8 @@ def start_server(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', type=Path, help='Optional *.model3.json to preload in the Preview tab')
-    parser.add_argument('--tab', choices=['studio', 'preview'], default='studio',
-                        help='Initial UI view: studio (image gen & auto pipeline) or preview (Live2D viewer)')
+    parser.add_argument('--tab', choices=['studio', 'batch', 'preview'], default='studio',
+                        help='Initial UI view: studio (image gen & auto pipeline), batch (bulk queue), or preview (Live2D viewer)')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765, help='Port (0 for random free port)')
     parser.add_argument('--open', dest='open_browser', action='store_true', help='Open URL in default browser')

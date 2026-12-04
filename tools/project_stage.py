@@ -25,13 +25,12 @@ STAGES = {
 def tool_hashes(route=NATIVE_FRONT,root=ROOT):
     binding_tools = {
         NATIVE_FRONT: ['cubism_bootstrap.py', 'cubism_native_body_ops.py', 'cubism_native_autoface_ops.py',
-                       'rigging_handoff.py', 'native_rig_attachments.py', 'bind_twin_tails.py', 'cubism_attachment.py',
-                       'hair_turn.py','review_hair_turn.py',
+                       'rigging_handoff.py', 'cubism_attachment.py', 'hair_turn.py',
                        'cubism_verify_source_layers.py', 'cubism_sdk_probe.py', 'cubism_sdk_probe.html'],
-        DIRECTION_SWAP: ['bind_nine_view_rig.py', 'cubism_direction_blend.py', 'cubism_contour_keyforms.py'],
+        DIRECTION_SWAP: [],
     }
     names = ['psd_workflow.py', 'project_stage.py', 'frozen_docs.py', 'run_seethrough.py', 'hf_spaces.py', *binding_tools[route]]
-    return {name: hashlib.sha256((root/'tools'/name).read_bytes()).hexdigest() for name in names}
+    return {name: hashlib.sha256((root/'tools'/name).read_bytes()).hexdigest() for name in names if (root/'tools'/name).is_file()}
 
 
 def create_launchers(project, route=NATIVE_FRONT,root=ROOT,binding_only=False):

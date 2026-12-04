@@ -129,7 +129,7 @@ def main() -> int:
         print(f"[Live2D] 端口 {args.port} 已被其他程序占用，自动切换到端口 {chosen_port}。", flush=True)
 
     sys.path.insert(0, str(ROOT / "tools"))
-    from studio_agent import get_env_status
+    from studio_agent import describe_compute_backend, get_env_status
     from web_preview import start_server
 
     server, url, meta = start_server(
@@ -140,12 +140,13 @@ def main() -> int:
         default_tab=tab,
     )
     env_st = get_env_status()
+    binfo = describe_compute_backend(env_st.get('hf_backend', 'local'))
 
     print("=" * 62, flush=True)
     print("  Live2D Generator Web Studio 已启动", flush=True)
     print(f"  访问地址 : {url}", flush=True)
     print(f"  默认页面 : {tab}", flush=True)
-    print(f"  生图后端 : {env_st.get('hf_backend', 'local')} (默认本机显卡 · Ultra-4K)", flush=True)
+    print(f"  推理后端 : {binfo['mode']} ({binfo['display_label']} · Ultra-4K)", flush=True)
     if meta.get("model"):
         print(f"  预载模型 : {Path(meta['model']).name}", flush=True)
     print("  按 Ctrl+C 停止服务", flush=True)

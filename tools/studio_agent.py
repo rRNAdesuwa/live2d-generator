@@ -364,6 +364,13 @@ def get_project_status(project: str) -> dict:
     split_receipt = run / 'raw/splited' / vid / f'a{cur_attempt:02d}' / 'execution-receipt.json'
     audit_file = run / 'processed/config/auto_pipeline_audit.json'
     audit = json.loads(audit_file.read_text(encoding='utf-8-sig')) if audit_file.is_file() else None
+    job_state_file = run / 'processed/config/job_state.json'
+    job_state = None
+    if job_state_file.is_file():
+        try:
+            job_state = json.loads(job_state_file.read_text(encoding='utf-8-sig'))
+        except Exception:
+            job_state = None
     tok_usage = read_project_token_usage(run)
     latest_sha = attempts[-1]['sha256'] if attempts else None
     user_approved = bool(rev.get('user_approved') and latest_sha and rev.get('user_approved_sha256') == latest_sha)
@@ -387,6 +394,7 @@ def get_project_status(project: str) -> dict:
         'review': rev,
         'split_completed': split_receipt.is_file() or bool(ckpt.get('has_split')),
         'pipeline_audit': audit,
+        'job_state': job_state,
         'token_usage': tok_usage,
         'checkpoints': ckpt,
     }
@@ -576,30 +584,144 @@ def _inspect_and_autofix_split(run: Path, attempt: int, log_fn) -> dict:
     return audit
 
 
-AGENT_SYSTEM_PROMPT = (
-    "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为最高画质（Ultra-4K 3840×3840）可播放的 Live2D 模型。\n"
-    "请严格按以下闭环依次调用工具，禁止凭空编造结果：\n"
-    "1. 调用 run_seethrough_split 完成原生分层（默认走 HF 专享 L40S GPU，严禁 ZeroGPU；如已拆层则直接检查）。\n"
-    "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界、头饰/帽/耳罩裁切以及 reconstruction_mismatch（原图 vs SeeThrough 重建差异），并目视检查返回的 8 格拆层对照图（重点对比第 1 格原图、第 2 格 reconstruction、第 3 格红色漏件热力图与第 8 格 bottomwear，核对是否存在 SeeThrough 漏拆不对称外裙/外套/披肩/大围裙的问题）。\n"
-    "3. 依据实测数据自主决策升级与修复：\n"
-    "   - 若 reconstruction_mismatch.missing_garment_warning 为 true，或在 8 格图第 2–3 格中肉眼可见大块外裙/外套/围裙被 SeeThrough 漏拆丢失，必须在汇报与总结中明确指出具体漏拆部位（例如外层深色裙摆被模型吞掉），提醒用户可微调立绘对比度或改用单层裙型立绘重拆；\n"
-    "   - 【默认必跑最高画质升级】调用 upgrade_split_to_ultra4k 执行方案 1（保留原生 1280×1280 Group 1 raw_head + 纯 CPU RealESRGAN Voronoi RGB / 平滑 Lanczos Alpha 升级至 3840×3840，并在 /refine_head 完成后立即暂停 HF L40S 停止计费）：\n"
-    "     * 若角色有明显帽子/猫耳帽/耳罩/大头饰且默认 headwear 缺失或被裁切，同时传入 suggested_head_crop_xyxy 与简洁英文 headwear_prompt（以 headwear, 开头）；\n"
-    "     * 若默认 headwear 已完整或角色无帽，传入 headwear_prompt=\"\"（空字符串，严禁瞎编头饰词防幻觉）以无损获取 1280×1280 raw_head。\n"
-    "   - 若 scalp_check.recommend_trim 为 true（露头皮 >= 80px），在 build_psd_and_materials 中将 use_trimmed_face 设为 true（自动在 3840×3840 同步修剪越界头皮）。\n"
-    "   - 若核心必选层（face/eyewhite/irides/eyelash/mouth/front hair/back hair）严重缺失，停止并说明返工原因。\n"
-    "4. 调用 build_psd_and_materials 封装验证 Ultra-4K PSD（含原生 Marigold 围巾前后拆分与肤色匹配单点鼻）并生成 auto_materials.json。\n"
-    "5. 调用 run_cubism_native_rigging 执行 Cubism 5.3.04 原生全身/面部转向 + 2-Bone 腿部 IK 与锁地鞋底 + 前后发紧密包围盒 + 无残线眨眼 + v9 圆润嘴部 + 3 节点稳态欠阻尼多摆头发/衣摆原生物理(.physics3.json) + 无损 4096×4096 多页图集导出。\n"
-    "6. 调用 verify_runtime_sdk 在官方 Cubism WebGL2 SDK 中实播校验（nonfinite==0, flipped==0, load_errors==[]），并仔细目视检查返回的 9 格实拍图：先核对左侧 full_body_neutral 全身图是否双臂、双手（严格清点左右各 5 根自然手指！）、上衣、围巾与脖子（围巾后缘在颈后、脖子在中间、围巾前折在颈前）、裙子、袜子、脚与鞋子（鞋面必须完整覆盖脚背/袜口，双鞋齐平对称，绝不能把脚/袜画在鞋面上方！）全部完整无缺失，且背景四周无任何漂浮色块/杂块/幻觉块；再核对右侧 8 组头部近景（左右/上下转头、无残线闭眼、v9 笑口、Z 轴倾斜、围巾颈部过渡、额顶无露头皮、头饰跟随）。\n"
-    "7. 仅当数值与视觉实拍均通过后，调用 finish_and_load_preview 将最终 .model3.json 自动载入网页预览并汇报精简验收结论。"
-)
+def describe_compute_backend(hf_backend: str | None) -> dict:
+    """Return accurate, user-facing labels & billing flags for the chosen compute backend."""
+    raw = (hf_backend or 'local').strip().lower()
+    if raw in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false', ''):
+        return {
+            'mode': 'local',
+            'short_label': 'local',
+            'display_label': '本机显卡 (Local GPU · 免费)',
+            'pause_note': '',
+            'is_local': True,
+            'is_kaggle': False,
+            'is_hf': False,
+            'is_zerogpu': False,
+            'is_paid_dedicated': False,
+        }
+    if raw in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2'):
+        return {
+            'mode': 'kaggle',
+            'short_label': 'Kaggle-T4x2',
+            'display_label': 'Kaggle Dual-T4 GPU (免费云端)',
+            'pause_note': '',
+            'is_local': False,
+            'is_kaggle': True,
+            'is_hf': False,
+            'is_zerogpu': False,
+            'is_paid_dedicated': False,
+        }
+    if raw in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
+        return {
+            'mode': 'hf_zerogpu',
+            'short_label': 'HF-ZeroGPU',
+            'display_label': 'HF ZeroGPU (免费每日共享额度，无独享卡计费)',
+            'pause_note': '（使用 ZeroGPU 免费额度，不产生独享卡计费）',
+            'is_local': False,
+            'is_kaggle': False,
+            'is_hf': True,
+            'is_zerogpu': True,
+            'is_paid_dedicated': False,
+        }
+    if raw in ('hf_a10g', 'a10g', 'a10g-large'):
+        return {
+            'mode': 'hf_a10g',
+            'short_label': 'HF-A10G',
+            'display_label': 'HF 专享 A10G Large (24GB · 付费按分钟)',
+            'pause_note': '（完成后自动暂停 HF A10G 停止计费）',
+            'is_local': False,
+            'is_kaggle': False,
+            'is_hf': True,
+            'is_zerogpu': False,
+            'is_paid_dedicated': True,
+        }
+    if raw in ('hf_a100', 'a100', 'a100-large'):
+        return {
+            'mode': 'hf_a100',
+            'short_label': 'HF-A100',
+            'display_label': 'HF 专享 A100 Large (80GB · 付费按分钟)',
+            'pause_note': '（完成后自动暂停 HF A100 停止计费）',
+            'is_local': False,
+            'is_kaggle': False,
+            'is_hf': True,
+            'is_zerogpu': False,
+            'is_paid_dedicated': True,
+        }
+    return {
+        'mode': 'hf_l40s',
+        'short_label': 'HF-L40S',
+        'display_label': 'HF 专享 L40S (48GB · 付费按分钟)',
+        'pause_note': '（完成后自动暂停 HF L40S 停止计费）',
+        'is_local': False,
+        'is_kaggle': False,
+        'is_hf': True,
+        'is_zerogpu': False,
+        'is_paid_dedicated': True,
+    }
+
+
+def query_local_gpu_vram_gb() -> dict:
+    """Query local NVIDIA GPU free/total VRAM via nvidia-smi without initializing CUDA/torch."""
+    try:
+        proc = subprocess.run(
+            ['nvidia-smi', '--query-gpu=memory.free,memory.total,name', '--format=csv,noheader,nounits'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=6,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return {'ok': False, 'free_gb': 0.0, 'total_gb': 0.0, 'name': '', 'error': proc.stderr.strip() or 'nvidia-smi unavailable'}
+        line = proc.stdout.strip().splitlines()[0]
+        parts = [p.strip() for p in line.split(',')]
+        free_mb = float(parts[0])
+        total_mb = float(parts[1])
+        gpu_name = parts[2] if len(parts) > 2 else 'NVIDIA GPU'
+        return {
+            'ok': True,
+            'free_gb': round(free_mb / 1024.0, 2),
+            'total_gb': round(total_mb / 1024.0, 2),
+            'name': gpu_name,
+        }
+    except Exception as exc:
+        return {'ok': False, 'free_gb': 0.0, 'total_gb': 0.0, 'name': '', 'error': str(exc)}
+
+
+def build_agent_system_prompt(hf_backend: str | None = 'local') -> str:
+    binfo = describe_compute_backend(hf_backend)
+    backend_desc = binfo['display_label']
+    pause_tail = f"，并在 /refine_head 完成后立即暂停 {binfo['short_label']} 停止计费" if binfo['is_paid_dedicated'] else (
+        "，使用 HF ZeroGPU 免费共享额度且无独享卡计费" if binfo['is_zerogpu'] else f"，当前使用 {backend_desc}"
+    )
+    return (
+        "你是内置在 Live2D Web Studio 的自动制作 Agent，负责将已确认的角色立绘全自动完成为最高画质（Ultra-4K 3840×3840）可播放的 Live2D 模型。\n"
+        f"本次任务所选推理算力后端为：**{backend_desc}**。请务必在日志与汇报中如实表述当前所选后端，严禁把 ZeroGPU 或本机显卡误写成付费 L40S。\n"
+        "请严格按以下闭环依次调用工具，禁止凭空编造结果：\n"
+        f"1. 调用 run_seethrough_split 完成原生分层（当前后端：{backend_desc}；如已拆层则直接检查）。\n"
+        "2. 调用 inspect_split_layers 读取所有部件像素统计、头皮越界、头饰/帽/耳罩裁切以及 reconstruction_mismatch（原图 vs SeeThrough 重建差异），并目视检查返回的 8 格拆层对照图（重点对比第 1 格原图、第 2 格 reconstruction、第 3 格红色漏件热力图与第 8 格 bottomwear，核对是否存在 SeeThrough 漏拆不对称外裙/外套/披肩/大围裙的问题）。\n"
+        "3. 依据实测数据自主决策升级与修复：\n"
+        "   - 若 reconstruction_mismatch.missing_garment_warning 为 true，或在 8 格图第 2–3 格中肉眼可见大块外裙/外套/围裙被 SeeThrough 漏拆丢失，必须在汇报与总结中明确指出具体漏拆部位（例如外层深色裙摆被模型吞掉），提醒用户可微调立绘对比度或改用单层裙型立绘重拆；\n"
+        f"   - 【默认必跑最高画质升级】调用 upgrade_split_to_ultra4k 执行方案 1（保留原生 1280×1280 Group 1 raw_head + 纯 CPU RealESRGAN Voronoi RGB / 平滑 Lanczos Alpha 升级至 3840×3840{pause_tail}）：\n"
+        "     * 若角色有明显帽子/猫耳帽/耳罩/大头饰且默认 headwear 缺失或被裁切，同时传入 suggested_head_crop_xyxy 与简洁英文 headwear_prompt（以 headwear, 开头）；\n"
+        "     * 若默认 headwear 已完整或角色无帽，传入 headwear_prompt=\"\"（空字符串，严禁瞎编头饰词防幻觉）以无损获取 1280×1280 raw_head。\n"
+        "   - 若 scalp_check.recommend_trim 为 true（露头皮 >= 80px），在 build_psd_and_materials 中将 use_trimmed_face 设为 true（自动在 3840×3840 同步修剪越界头皮）。\n"
+        "   - 若核心必选层（face/eyewhite/irides/eyelash/mouth/front hair/back hair）严重缺失，停止并说明返工原因。\n"
+        "4. 调用 build_psd_and_materials 封装验证 Ultra-4K PSD（含原生 Marigold 围巾前后拆分与肤色匹配单点鼻）并生成 auto_materials.json。\n"
+        "5. 调用 run_cubism_native_rigging 执行 Cubism 5.3.04 原生全身/面部转向 + 2-Bone 腿部 IK 与锁地鞋底 + 前后发紧密包围盒 + 无残线眨眼 + v9 圆润嘴部 + 3 节点稳态欠阻尼多摆头发/衣摆原生物理(.physics3.json) + 无损 4096×4096 多页图集导出。\n"
+        "6. 调用 verify_runtime_sdk 在官方 Cubism WebGL2 SDK 中实播校验（nonfinite==0, flipped==0, load_errors==[]），并仔细目视检查返回的 9 格实拍图：先核对左侧 full_body_neutral 全身图是否双臂、双手（严格清点左右各 5 根自然手指！）、上衣、围巾与脖子（围巾后缘在颈后、脖子在中间、围巾前折在颈前）、裙子、袜子、脚与鞋子（鞋面必须完整覆盖脚背/袜口，双鞋齐平对称，绝不能把脚/袜画在鞋面上方！）全部完整无缺失，且背景四周无任何漂浮色块/杂块/幻觉块；再核对右侧 8 组头部近景（左右/上下转头、无残线闭眼、v9 笑口、Z 轴倾斜、围巾颈部过渡、额顶无露头皮、头饰跟随）。\n"
+        "7. 仅当数值与视觉实拍均通过后，调用 finish_and_load_preview 将最终 .model3.json 自动载入网页预览并汇报精简验收结论。"
+    )
+
+
+AGENT_SYSTEM_PROMPT = build_agent_system_prompt('local')
 
 AGENT_TOOLS = [
     {
         'type': 'function',
         'function': {
             'name': 'run_seethrough_split',
-            'description': '对当前项目已通过的立绘执行 SeeThrough 原生拆层（默认走 HF 专享 L40S GPU，严禁 ZeroGPU）。',
+            'description': '对当前项目已通过的立绘执行 SeeThrough 原生拆层（自动使用当前所选推理 GPU 后端）。',
             'parameters': {'type': 'object', 'properties': {}, 'required': []},
         },
     },
@@ -649,7 +771,7 @@ AGENT_TOOLS = [
         'type': 'function',
         'function': {
             'name': 'upgrade_split_to_ultra4k',
-            'description': '【默认最高画质步骤】方案1 Ultra-4K (3840×3840) 升级：先在 HF L40S 获取未缩水原生 1280×1280 raw_head（兼顾大头饰/帽子补拆），立即暂停 L40S，再纯 CPU 执行 RealESRGAN Voronoi RGB + 平滑 Lanczos Alpha 升至 3840×3840。',
+            'description': '【默认最高画质步骤】方案1 Ultra-4K (3840×3840) 升级：先在当前所选 GPU 后端获取未缩水原生 1280×1280 raw_head（兼顾大头饰/帽子补拆；若使用付费独享 HF 卡则完成后立即暂停），再纯 CPU 执行 RealESRGAN Voronoi RGB + 平滑 Lanczos Alpha 升至 3840×3840。',
             'parameters': {
                 'type': 'object',
                 'properties': {
@@ -1434,7 +1556,7 @@ class JobRunner:
                         d = json.loads(jp.read_text(encoding='utf-8'))
                         if d.get('status') == 'running':
                             d['status'] = 'stopped'
-                            d['step_detail'] = '⏹ 上次服务已停止，当前处于空闲状态。你可以自由选定版本放行或继续修图。'
+                            d['step_detail'] = '⏹ 上次服务已停止，当前处于空闲状态。你可以自由选定版本放行或使用「✏️ 图像编辑」。'
                             d['updated_ts'] = time.time()
                             jp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
                     except Exception:
@@ -1461,7 +1583,7 @@ class JobRunner:
                 jid = rec.get('job_id') or ''
                 rec['cancelled'] = True
                 rec['status'] = 'stopped'
-                rec['step_detail'] = '⏹ 已由用户暂停/停止当前步骤，正在终止子进程树并暂停云端 GPU 停止计费…'
+                rec['step_detail'] = '⏹ 已由用户暂停/停止当前步骤，正在终止子进程树…'
                 rec['finished_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
                 rec['logs'].append('[Studio] ⏹ 用户点击停止按钮，正在强杀任务子进程树…')
                 for s in (rec.get('steps') or []):
@@ -1497,7 +1619,7 @@ class JobRunner:
                 if jp.is_file():
                     d = json.loads(jp.read_text(encoding='utf-8'))
                     d['status'] = 'stopped'
-                    d['step_detail'] = '⏹ 已由用户暂停/停止当前步骤（云端 GPU 已同步暂停停费）。你可以切换历史版本重新放行或继续修图。'
+                    d['step_detail'] = '⏹ 已由用户暂停/停止当前步骤。你可以切换历史版本重新放行或使用「✏️ 图像编辑」。'
                     d['updated_ts'] = time.time()
                     for s in (d.get('steps') or []):
                         if s.get('status') == 'running':
@@ -1582,11 +1704,18 @@ class JobRunner:
         compose_prompt_opts: dict | None = None,
     ) -> dict:
         job_id = f'{kind}_{int(time.time())}_{len(self.jobs) + 1}'
+        is_direct_mode = False
+        try:
+            _pp = _safe_project_dir(project) / 'raw/config/plan.json'
+            if _pp.is_file():
+                is_direct_mode = (json.loads(_pp.read_text(encoding='utf-8-sig')).get('gen_mode') == 'direct')
+        except Exception:
+            is_direct_mode = False
         init_steps: list[dict] = []
         if kind == 'generate':
             init_steps = [
-                {'id': 'prompt', 'label': '1. 准备生图提示词', 'status': 'pending'},
-                {'id': 'generate', 'label': '2. 生成正面立绘', 'status': 'pending'},
+                {'id': 'prompt', 'label': '1. 检查导入立绘' if is_direct_mode else '1. 准备生图提示词', 'status': 'pending'},
+                {'id': 'generate', 'label': '2. 导入正面立绘' if is_direct_mode else '2. 生成正面立绘', 'status': 'pending'},
                 {'id': 'user_review', 'label': '3. 用户确认立绘', 'status': 'pending'},
             ]
             if auto_chain_pipeline:
@@ -1647,8 +1776,9 @@ class JobRunner:
             if extra_env:
                 env.update({k: str(v) for k, v in extra_env.items() if v is not None})
             hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
-            use_kaggle = hf_mode in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2')
-            use_hf = (not use_kaggle) and hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
+            binfo = describe_compute_backend(hf_mode)
+            use_kaggle = binfo['is_kaggle']
+            use_hf = binfo['is_hf']
             try:
                 if kind == 'generate' and compose_prompt_opts:
                     rec['phase'] = 'prompt'
@@ -1692,8 +1822,11 @@ class JobRunner:
 
                 if kind == 'generate':
                     rec['phase'] = 'generate'
-                    gpu_hint = '启动 HF GPU Space 并生成高分辨率正面立绘（完成后立即暂停计费）' if use_hf else '正在本机生成高分辨率正面立绘'
-                    set_step('generate', 'running', f'第 2 步：{gpu_hint}，请耐心等待…')
+                    if is_direct_mode:
+                        set_step('generate', 'running', '第 2 步：正在导入正面立绘（直导模式，不调用生图模型）…')
+                    else:
+                        gpu_hint = f'使用 {binfo["display_label"]} 生成高分辨率正面立绘{binfo["pause_note"]}'
+                        set_step('generate', 'running', f'第 2 步：{gpu_hint}，请耐心等待…')
                 for cmd in commands:
                     rec['logs'].append('$ psd_workflow.py ' + ' '.join(cmd))
                     with _LocalGpuGuard(not use_hf and not use_kaggle, rec, lambda m: rec['logs'].append(m)):
@@ -1705,7 +1838,7 @@ class JobRunner:
                             rec['status'] = 'stopped'
                             return
                         if kind == 'generate':
-                            set_step('generate', 'failed', '生图步骤执行失败，请查看下方日志。')
+                            set_step('generate', 'failed', '导入立绘失败，请查看下方日志。' if is_direct_mode else '生图步骤执行失败，请查看下方日志。')
                         rec['status'] = 'failed'
                         rec['error'] = rec['logs'][-1] if rec['logs'] else f'exit code {rc}'
                         return
@@ -1715,8 +1848,12 @@ class JobRunner:
                 if kind == 'generate':
                     set_step('generate', 'done')
                     rec['phase'] = 'user_review'
-                    set_step('user_review', 'pending', '✅ 正面立绘已生成（已关闭自动分析与自动迭代）：请检查画面，满意请点「✅ 满意，放行并自动完成拆层与绑定」；如需调整请填写你的修改意见后点击「继续修图」。')
-                    rec['logs'].append('[Studio] 正面立绘已生成，等待用户人工确认放行或提出修改意见。')
+                    if is_direct_mode:
+                        set_step('user_review', 'pending', '✅ 正面立绘已导入完成：请检查画面无误后点击「✅ 满意，放行并自动完成拆层与绑定」。')
+                        rec['logs'].append('[Studio] 正面立绘已导入完成，等待用户确认放行进入拆层。')
+                    else:
+                        set_step('user_review', 'pending', '✅ 正面立绘已生成：请检查画面，满意请点「✅ 满意，放行并自动完成拆层与绑定」；如需局部调整请填写修改意见后点击「✏️ 图像编辑」。')
+                        rec['logs'].append('[Studio] 正面立绘已生成，等待用户人工确认放行或提出修改意见。')
                     rec['status'] = 'completed'
                     return
                 if auto_chain_pipeline:
@@ -1725,7 +1862,7 @@ class JobRunner:
                         rec['logs'].append('[AutoAgent] 正面立绘已就绪，自动移交后台 Agent 接管拆层、Ultra-4K 升级与完整绑定…')
                         self._run_deepseek_autonomous_pipeline(project, rec, env)
                         return
-                rec['step_detail'] = '✅ 立绘已生成，请在上方确认画面后点击放行或填写修改意见继续修图。'
+                rec['step_detail'] = '✅ 立绘已就绪，请在上方确认画面后点击放行或使用「✏️ 图像编辑」。'
                 rec['status'] = 'completed'
             except Exception as exc:
                 rec['status'] = 'failed'
@@ -1944,8 +2081,9 @@ class JobRunner:
         st = get_project_status(project)
         attempt = int(ckpt.get('attempt') or st.get('current_attempt', 1))
         hf_mode = (env.get('LIVE2D_HF_BACKEND') or os.environ.get('LIVE2D_HF_BACKEND') or 'local').strip().lower()
-        use_kaggle = hf_mode in ('kaggle', 'kaggle_t4x2', 'kaggle-t4x2')
-        use_hf = (not use_kaggle) and hf_mode not in ('local', 'comfy', 'comfyui', 'off', 'none', '0', 'false')
+        binfo = describe_compute_backend(hf_mode)
+        use_kaggle = binfo['is_kaggle']
+        use_hf = binfo['is_hf']
         refine_backend = 'kaggle' if use_kaggle else ('hf' if use_hf else 'local')
 
         if resume_from_checkpoints:
@@ -2022,7 +2160,7 @@ class JobRunner:
             log('[DeepSeek Agent] ' + rec['error'])
             return
 
-        log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={"HF-L40S" if use_hf else "local"}, resume={resume_from_checkpoints})')
+        log(f'[DeepSeek Agent] 启动 Ultra-4K 全自动制作闭环 (model={model}, project={project}, attempt=a{attempt:02d}, backend={binfo["short_label"]} [{binfo["display_label"]}], resume={resume_from_checkpoints})')
 
         ckpt_hint = ''
         if resume_from_checkpoints and ckpt.get('completed_stages'):
@@ -2034,11 +2172,11 @@ class JobRunner:
             )
 
         messages: list[dict] = [
-            {'role': 'system', 'content': AGENT_SYSTEM_PROMPT},
+            {'role': 'system', 'content': build_agent_system_prompt(hf_mode)},
             {
                 'role': 'user',
                 'content': (
-                    f"项目名称：{project}，当前立绘版本：a{attempt:02d}，后端：{'HF 专享 L40S GPU（严禁 ZeroGPU）' if use_hf else '本机 GPU'}，"
+                    f"项目名称：{project}，当前立绘版本：a{attempt:02d}，推理后端：{binfo['display_label']}，"
                     f"是否已拆层：{bool(ckpt.get('has_split') or st.get('split_completed'))}，是否已 Ultra-4K 升清：{bool(ckpt.get('has_ultra4k'))}。"
                     f"{ckpt_hint}\n"
                     f"请自主调用工具完成剩余步骤（拆层、质检与方案1 Ultra-4K 3840×3840 升级、封装 PSD、Cubism 原生完整绑定、官方 SDK 校验并载入预览）。"
@@ -2154,6 +2292,7 @@ class JobRunner:
                                     headwear_prompt=fn_args.get('headwear_prompt', ''),
                                     split_lining=bool(fn_args.get('split_lining', False)),
                                     backend=refine_backend,
+                                    env=env,
                                     log_fn=log,
                                 )
 
@@ -2165,7 +2304,8 @@ class JobRunner:
                                 tool_res = {'ok': True, 'out_dir': u4k_check.get('hires_dir'), 'reused_checkpoint': True}
                             else:
                                 rec['phase'] = 'qa'
-                                set_step('qa', 'running', '正在提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清（云端完成后自动暂停）…')
+                                set_step('qa', 'running', f'正在使用 {binfo["short_label"]} 提取原生 1280 头部并执行纯 CPU Ultra-4K (3840×3840) 升清{binfo["pause_note"]}…')
+                                keep_hf_warm = bool(env.get('LIVE2D_BATCH_KEEP_WARM') == '1')
                                 with _LocalGpuGuard(refine_backend == 'local', rec, log):
                                     tool_res = arp.upgrade_split_ultra4k(
                                         run,
@@ -2176,13 +2316,14 @@ class JobRunner:
                                         canvas_size=3840,
                                         backend=refine_backend,
                                         device=os.environ.get('LIVE2D_HIRES_DEVICE', 'cpu'),
-                                        pause_hf_after_refine=(use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g')),
+                                        pause_hf_after_refine=(binfo['is_paid_dedicated'] and not keep_hf_warm),
+                                        env=env,
                                         log_fn=log,
                                     )
 
                         elif fn_name == 'build_psd_and_materials':
                             rec['phase'] = 'psd'
-                            if use_hf:
+                            if binfo['is_paid_dedicated'] and env.get('LIVE2D_BATCH_KEEP_WARM') != '1':
                                 try:
                                     from hf_l40s_manager import SEETHROUGH_SPACE_ID, pause_space_now
                                     pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log)
@@ -2278,7 +2419,7 @@ class JobRunner:
                     rec['status'] = 'completed'
                     break
         finally:
-            if use_hf and hf_mode not in ('hf_zerogpu', 'zerogpu', 'zero-a10g'):
+            if binfo['is_paid_dedicated'] and env.get('LIVE2D_BATCH_KEEP_WARM') != '1':
                 try:
                     from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, pause_space_now
                     pause_space_now(SEETHROUGH_SPACE_ID, log_fn=log)
@@ -2474,3 +2615,408 @@ class JobRunner:
         except Exception:
             pass
         return out
+
+
+class BatchQueueManager:
+    """Serial multi-character direct-import queue with auto-approve and compute fallback policy."""
+
+    VALID_POLICIES = (
+        'zerogpu_fallback_local',
+        'zerogpu_wait_reset',
+        'local_only',
+        'hf_l40s_batch',
+        'kaggle_only',
+    )
+
+    def __init__(self, runner: JobRunner, on_model_ready=None):
+        self.runner = runner
+        self.on_model_ready = on_model_ready
+        self._lock = threading.Lock()
+        self._cancel_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.state: dict = self._empty_state()
+
+    @staticmethod
+    def _empty_state() -> dict:
+        return {
+            'active': False,
+            'batch_id': None,
+            'status': 'idle',
+            'policy': 'zerogpu_fallback_local',
+            'auto_approve': True,
+            'vram_min_gb': 8.0,
+            'total': 0,
+            'done': 0,
+            'failed': 0,
+            'current_index': -1,
+            'active_backend': None,
+            'active_backend_label': '',
+            'waiting_reason': '',
+            'fallback_events': [],
+            'items': [],
+            'logs': [],
+            'started_ts': None,
+            'finished_ts': None,
+        }
+
+    def _log(self, msg: str) -> None:
+        ts = time.strftime('%H:%M:%S')
+        with self._lock:
+            self.state['logs'].append(f'[{ts}] {msg}')
+            if len(self.state['logs']) > 300:
+                self.state['logs'] = self.state['logs'][-300:]
+
+    def _allocate_project_name(self, raw_name: str, index: int) -> str:
+        import re as _re
+        stem = Path(raw_name).stem if raw_name else f'batch_{index + 1:02d}'
+        safe_base = _re.sub(r'[^A-Za-z0-9_-]+', '_', stem).strip('_-')[:44] or f'batch_{index + 1:02d}'
+        cand = safe_base
+        if (WORKSPACE / cand).exists():
+            for idx in range(2, 200):
+                c2 = f'{safe_base}_{idx:02d}'
+                if not (WORKSPACE / c2).exists():
+                    return c2
+            return f'{safe_base}_{time.strftime("%H%M%S")}'
+        return cand
+
+    def _check_zerogpu_available(self) -> tuple[bool, str]:
+        try:
+            from hf_l40s_manager import get_zerogpu_quota
+            q = get_zerogpu_quota()
+            if not q.get('ok'):
+                return False, str(q.get('error') or 'ZeroGPU 额度查询失败')
+            if q.get('is_exhausted') or float(q.get('current_minutes') or 0) <= 0.5:
+                reset_s = q.get('resets_at') or ''
+                return False, f"ZeroGPU 剩余额度不足 ({q.get('current_minutes', 0)}m){(' · 重置 ' + reset_s) if reset_s else ''}"
+            return True, f"ZeroGPU 剩余 {q.get('current_minutes')} / {q.get('base_minutes')} 分钟"
+        except Exception as exc:
+            return False, f'ZeroGPU 额度检测异常: {exc}'
+
+    def _select_backend_for_item(self, policy: str, vram_min_gb: float, item_label: str) -> str | None:
+        """Choose backend per policy, sleeping cleanly if waiting for VRAM or ZeroGPU quota reset."""
+        if policy == 'hf_l40s_batch':
+            return 'hf_l40s'
+        if policy == 'kaggle_only':
+            return 'kaggle'
+
+        while not self._cancel_event.is_set():
+            if policy == 'local_only':
+                gpu = query_local_gpu_vram_gb()
+                if not gpu.get('ok') or gpu['free_gb'] >= vram_min_gb:
+                    with self._lock:
+                        self.state['waiting_reason'] = ''
+                    return 'local'
+                reason = f"本机显存不足 ({gpu['free_gb']:.1f}GB / 需 {vram_min_gb:.1f}GB)，等待释放后处理 {item_label}…"
+                with self._lock:
+                    self.state['waiting_reason'] = reason
+                self._log(f'[显存门禁] {reason}')
+                self._cancel_event.wait(20)
+                continue
+
+            # ZeroGPU primary policies
+            zg_ok, zg_msg = self._check_zerogpu_available()
+            if zg_ok:
+                with self._lock:
+                    self.state['waiting_reason'] = ''
+                self._log(f'[算力策略] 选用 HF ZeroGPU ({zg_msg})')
+                return 'hf_zerogpu'
+
+            if policy == 'zerogpu_fallback_local':
+                gpu = query_local_gpu_vram_gb()
+                if gpu.get('ok') and gpu['free_gb'] >= vram_min_gb:
+                    ev = f'{item_label}: {zg_msg} → 自动回退本机 GPU ({gpu["name"]}, 空闲 {gpu["free_gb"]:.1f}GB)'
+                    with self._lock:
+                        self.state['waiting_reason'] = ''
+                        self.state['fallback_events'].append(ev)
+                    self._log(f'[自动回退] {ev}')
+                    return 'local'
+                gpu_info = f'{gpu["free_gb"]:.1f}GB / 需 {vram_min_gb:.1f}GB' if gpu.get('ok') else '无可用本机 NVIDIA GPU'
+                reason = f'{zg_msg} 且本机显存门禁未通过 ({gpu_info})，休眠 30s 后重试…'
+                with self._lock:
+                    self.state['waiting_reason'] = reason
+                self._log(f'[休眠等待] {reason}')
+                self._cancel_event.wait(30)
+                continue
+
+            if policy == 'zerogpu_wait_reset':
+                reason = f'{zg_msg}，策略为休眠等待配额重置，30s 后复检…'
+                with self._lock:
+                    self.state['waiting_reason'] = reason
+                self._log(f'[休眠等待] {reason}')
+                self._cancel_event.wait(30)
+                continue
+
+            return 'local'
+        return None
+
+    def start_batch(
+        self,
+        items: list[dict],
+        *,
+        auto_approve: bool = True,
+        compute_policy: str = 'zerogpu_fallback_local',
+        vram_min_gb: float = 8.0,
+    ) -> dict:
+        if not items:
+            return {'ok': False, 'error': '请至少添加 1 张正面立绘再启动批量队列'}
+        policy = compute_policy if compute_policy in self.VALID_POLICIES else 'zerogpu_fallback_local'
+        vram_gb = max(0.0, float(vram_min_gb or 0.0))
+
+        with self._lock:
+            if self.state.get('active'):
+                return {'ok': False, 'error': '当前已有批量队列正在运行，请先等待完成或停止后再新建'}
+            batch_id = f'batch_{time.strftime("%Y%m%d_%H%M%S")}'
+            queue_items = []
+            for idx, it in enumerate(items):
+                fpath = str(it.get('path') or '').strip()
+                fname = str(it.get('filename') or Path(fpath).name or f'char_{idx + 1:02d}.png')
+                if not fpath or not Path(fpath).is_file():
+                    return {'ok': False, 'error': f'找不到已上传文件: {fname}'}
+                proj = self._allocate_project_name(str(it.get('project') or fname), idx)
+                queue_items.append({
+                    'index': idx,
+                    'filename': fname,
+                    'input_path': fpath,
+                    'project': proj,
+                    'status': 'queued',
+                    'phase': 'queued',
+                    'backend': None,
+                    'job_id': None,
+                    'model3': None,
+                    'error': None,
+                    'detail': '等待排队执行',
+                })
+            self._cancel_event.clear()
+            self.state = {
+                'active': True,
+                'batch_id': batch_id,
+                'status': 'running',
+                'policy': policy,
+                'auto_approve': bool(auto_approve),
+                'vram_min_gb': vram_gb,
+                'total': len(queue_items),
+                'done': 0,
+                'failed': 0,
+                'current_index': 0,
+                'active_backend': None,
+                'active_backend_label': '',
+                'waiting_reason': '',
+                'fallback_events': [],
+                'items': queue_items,
+                'logs': [],
+                'started_ts': time.time(),
+                'finished_ts': None,
+            }
+
+        self._log(
+            f'启动批量直导队列 {batch_id}：共 {len(queue_items)} 张立绘 · '
+            f'自动放行={"开启" if auto_approve else "关闭(仅导入)"} · 算力策略={policy} · 显存门禁={vram_gb:.1f}GB'
+        )
+        t = threading.Thread(target=self._run_worker, daemon=True)
+        self._thread = t
+        t.start()
+        return {'ok': True, 'batch_id': batch_id, 'status': self.get_status()}
+
+    def _wait_job(self, job_id: str, item: dict) -> dict | None:
+        while not self._cancel_event.is_set():
+            j = self.runner.get(job_id)
+            if not j:
+                return None
+            with self._lock:
+                item['phase'] = j.get('phase') or item['phase']
+                if j.get('step_detail'):
+                    item['detail'] = j['step_detail']
+            if j.get('status') != 'running':
+                return j
+            self._cancel_event.wait(1.5)
+        self.runner.cancel_job(job_id=job_id, project=item.get('project'))
+        return self.runner.get(job_id)
+
+    def _run_worker(self) -> None:
+        policy = self.state['policy']
+        auto_approve = self.state['auto_approve']
+        vram_min_gb = float(self.state['vram_min_gb'])
+        try:
+            items = self.state['items']
+            for idx, item in enumerate(items):
+                if self._cancel_event.is_set():
+                    with self._lock:
+                        item['status'] = 'cancelled'
+                        item['detail'] = '队列已取消'
+                    continue
+
+                with self._lock:
+                    self.state['current_index'] = idx
+                    item['status'] = 'running'
+                    item['phase'] = 'create'
+                    item['detail'] = '正在创建直导项目…'
+
+                proj = item['project']
+                self._log(f'[{idx + 1}/{len(items)}] 开始处理 {item["filename"]} -> 项目 {proj}')
+
+                # Step 1: Create project in direct mode
+                create_args = [
+                    'new',
+                    '--project', proj,
+                    '--gen-mode', 'direct',
+                    '--provider', 'direct',
+                    '--provider-config', str(active_providers_file()),
+                    '--input', item['input_path'],
+                ]
+                create_args.append('--no-user-approval' if auto_approve else '--require-user-approval')
+                r_new = self.runner.run_sync(create_args)
+                if not r_new['ok']:
+                    err = r_new['stderr'] or r_new['stdout'] or '创建项目失败'
+                    with self._lock:
+                        item['status'] = 'failed'
+                        item['error'] = err
+                        item['detail'] = f'创建失败: {err[:120]}'
+                        self.state['failed'] += 1
+                    self._log(f'[{idx + 1}/{len(items)}] ❌ 创建项目失败: {err}')
+                    continue
+
+                # Step 2: Import direct front portrait into a01/qwen.png
+                with self._lock:
+                    item['phase'] = 'import'
+                    item['detail'] = '正在导入正面立绘…'
+                r_imp = self.runner.run_sync(['generate', '--run', str(WORKSPACE / proj), '--stage', 'base'])
+                if not r_imp['ok']:
+                    err = r_imp['stderr'] or r_imp['stdout'] or '导入立绘失败'
+                    with self._lock:
+                        item['status'] = 'failed'
+                        item['error'] = err
+                        item['detail'] = f'导入失败: {err[:120]}'
+                        self.state['failed'] += 1
+                    self._log(f'[{idx + 1}/{len(items)}] ❌ 导入立绘失败: {err}')
+                    continue
+
+                if not auto_approve:
+                    with self._lock:
+                        item['status'] = 'done'
+                        item['phase'] = 'user_review'
+                        item['detail'] = '✅ 已导入待人工确认（可在工作台切换该项目放行）'
+                        self.state['done'] += 1
+                    self._log(f'[{idx + 1}/{len(items)}] ✅ 已导入 {proj}（自动放行已关闭，等待人工确认）')
+                    continue
+
+                # Step 3: Auto-approve and run full pipeline with compute fallback retry
+                r_app = self.runner.run_sync([
+                    'approve-image',
+                    '--run', str(WORKSPACE / proj),
+                    '--notes', '批量直导队列自动放行进入拆层与绑定',
+                ])
+                if not r_app['ok']:
+                    err = r_app['stderr'] or r_app['stdout'] or '自动放行失败'
+                    with self._lock:
+                        item['status'] = 'failed'
+                        item['error'] = err
+                        item['detail'] = f'放行失败: {err[:120]}'
+                        self.state['failed'] += 1
+                    self._log(f'[{idx + 1}/{len(items)}] ❌ 自动放行失败: {err}')
+                    continue
+
+                # Up to 2 attempts if ZeroGPU quota expires mid-run and policy allows local fallback
+                success = False
+                last_err = ''
+                for attempt_try in range(2):
+                    if self._cancel_event.is_set():
+                        break
+                    backend = self._select_backend_for_item(policy, vram_min_gb, proj)
+                    if not backend:
+                        break
+                    binfo = describe_compute_backend(backend)
+                    with self._lock:
+                        self.state['active_backend'] = backend
+                        self.state['active_backend_label'] = binfo['short_label']
+                        item['backend'] = binfo['short_label']
+                        item['detail'] = f'使用 {binfo["short_label"]} 执行拆层、Ultra-4K 升清与 Cubism 自动绑定…'
+
+                    extra_env = {'LIVE2D_HF_BACKEND': backend}
+                    if policy == 'hf_l40s_batch':
+                        extra_env['LIVE2D_BATCH_KEEP_WARM'] = '1'
+                    job = self.runner.start_autonomous_pipeline(
+                        proj,
+                        extra_env=extra_env,
+                        resume_from_checkpoints=(attempt_try > 0),
+                    )
+                    with self._lock:
+                        item['job_id'] = job['job_id']
+                    final_j = self._wait_job(job['job_id'], item)
+                    if self._cancel_event.is_set():
+                        break
+                    if final_j and final_j.get('status') == 'completed':
+                        m3 = final_j.get('model3') or (detect_project_checkpoints(proj).get('model3_path'))
+                        with self._lock:
+                            item['status'] = 'done'
+                            item['phase'] = 'completed'
+                            item['model3'] = m3
+                            item['detail'] = f'✅ 已完成 ({binfo["short_label"]})'
+                            self.state['done'] += 1
+                        self._log(f'[{idx + 1}/{len(items)}] ✅ {proj} 全流程完成 ({binfo["short_label"]})')
+                        success = True
+                        break
+
+                    last_err = (final_j or {}).get('error') or '管线执行失败'
+                    err_low = last_err.lower()
+                    is_zg_quota = (
+                        backend == 'hf_zerogpu'
+                        and any(k in err_low for k in ('quota', 'zerogpu', 'exceeded', 'gpu duration', '429', 'rate limit'))
+                    )
+                    if is_zg_quota and policy == 'zerogpu_fallback_local' and attempt_try == 0:
+                        self._log(f'[{idx + 1}/{len(items)}] ⚠️ {proj} 触发 ZeroGPU 限额 ({last_err[:100]})，准备检查本机显存门禁并回退续跑…')
+                        continue
+                    break
+
+                if not success and not self._cancel_event.is_set():
+                    with self._lock:
+                        item['status'] = 'failed'
+                        item['error'] = last_err
+                        item['detail'] = f'❌ 失败: {last_err[:120]}'
+                        self.state['failed'] += 1
+                    self._log(f'[{idx + 1}/{len(items)}] ❌ {proj} 失败: {last_err}')
+
+            with self._lock:
+                self.state['status'] = 'cancelled' if self._cancel_event.is_set() else 'completed'
+                self.state['waiting_reason'] = ''
+                self.state['active'] = False
+                self.state['finished_ts'] = time.time()
+            self._log(
+                f'批量队列结束：状态={self.state["status"]} · 成功 {self.state["done"]}/{self.state["total"]} · 失败 {self.state["failed"]}'
+            )
+        except Exception as exc:
+            with self._lock:
+                self.state['status'] = 'failed'
+                self.state['active'] = False
+                self.state['finished_ts'] = time.time()
+            self._log(f'批量队列异常终止: {exc}')
+        finally:
+            if policy == 'hf_l40s_batch':
+                try:
+                    from hf_l40s_manager import QWEN_SPACE_ID, SEETHROUGH_SPACE_ID, pause_space_now
+                    self._log('[Batch L40S] 批量队列已收尾，统一暂停 HF L40S Space 停止计费…')
+                    pause_space_now(SEETHROUGH_SPACE_ID, log_fn=self._log)
+                    pause_space_now(QWEN_SPACE_ID, log_fn=self._log)
+                except Exception:
+                    pass
+
+    def cancel(self) -> dict:
+        self._cancel_event.set()
+        active_job_id = None
+        active_proj = None
+        with self._lock:
+            for it in self.state.get('items') or []:
+                if it.get('status') == 'running':
+                    active_job_id = it.get('job_id')
+                    active_proj = it.get('project')
+                    break
+            self.state['waiting_reason'] = '正在安全停止队列…'
+        if active_job_id or active_proj:
+            self.runner.cancel_job(job_id=active_job_id, project=active_proj)
+        self._log('⏹ 用户请求停止批量队列。')
+        return {'ok': True, 'status': self.get_status()}
+
+    def get_status(self) -> dict:
+        with self._lock:
+            snap = json.loads(json.dumps(self.state, ensure_ascii=False))
+        snap['local_gpu'] = query_local_gpu_vram_gb()
+        return snap

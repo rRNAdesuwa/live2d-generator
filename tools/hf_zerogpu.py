@@ -236,6 +236,17 @@ def run(session, options):
                 data = [source_file, options.crop, options.headwear_prompt or "", options.resolution, options.steps, options.seed]
             else:
                 data = [source_file, options.resolution, options.steps, options.seed]
+                try:
+                    ginfo = checked(session.get(base + "/info", timeout=TIMEOUT)).json()
+                    ep_params = ((ginfo.get("named_endpoints") or {}).get(f"/{endpoint}") or {}).get("parameters") or []
+                    mode_override = os.environ.get("LIVE2D_HF_SPLIT_MODE", "Original See-through V3 (13-frame Vanilla)").strip()
+                    for p in ep_params[len(data):]:
+                        if p.get("parameter_name") == "mode" and mode_override:
+                            data.append(mode_override)
+                        else:
+                            data.append(p.get("parameter_default"))
+                except Exception:
+                    pass
             state = {"request": request, "event_id": submit(session, base, endpoint, data)}
             save_json(state_path, state)
         print("HF event", state["event_id"], flush=True)
